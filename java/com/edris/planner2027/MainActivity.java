@@ -1,0 +1,741 @@
+package com.edris.planner2027;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.MediaStore;
+import android.text.InputType;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.Spinner;
+import android.widget.TextView;
+
+import org.bloodlang.ui.BloodView;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.lang.ref.WeakReference;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+public class MainActivity extends Activity {
+    private static final int REQ_PICK_PHOTO = 4201;
+    private static final int REQ_TAKE_PHOTO = 4202;
+    private static final int EV_PHOTO_LOADED = 1001;
+    private static final int EV_ADD_GOAL = 1002;
+    private static final int EV_EDIT_GOAL = 1003;
+    private static final int EV_DELETE_GOAL = 1004;
+    private static final int EV_HOLIDAYS_LOADED = 1005;
+    private static final int EV_SETTINGS = 1006;
+    private static final int EV_SAVE_MEMORY = 1007;
+    private static final int EV_DELETE_MEMORY = 1008;
+    private static final int EV_TODAY = 1009;
+
+    private static final Set<String> FRI_SAT_COUNTRIES = new HashSet<>(Arrays.asList(
+        "EG", "SA", "QA", "KW", "BH", "OM", "JO", "IQ", "DZ", "LY", "SD", "YE", "SY", "PS", "MR", "AF", "BD"
+    ));
+    private static final Set<String> SUN_START_COUNTRIES = new HashSet<>(Arrays.asList(
+        "EG", "SA", "AE", "QA", "KW", "BH", "OM", "JO", "IQ", "US", "CA", "MX", "BR", "JP", "KR", "TW", "PH", "IN", "ID", "TH", "ZA"
+    ));
+    private static final int MAX_W = 240;
+    private static final int MAX_H = 180;
+
+    private static WeakReference<MainActivity> sInstance = new WeakReference<>(null);
+    private static volatile boolean sDarkMode = false;
+    private BloodView mView;
+
+    private static int dialogTheme() {
+        return sDarkMode
+                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+    }
+
+    private static android.content.Context dialogCtx(MainActivity act) {
+        return new android.view.ContextThemeWrapper(act, dialogTheme());
+    }
+    private int mPendingMonth = 1;
+    private int mPendingDay = 1;
+
+    static {
+        System.loadLibrary("app");
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        sInstance = new WeakReference<>(this);
+
+        Window win = getWindow();
+        win.setStatusBarColor(Color.parseColor("#F2F4F7"));
+        win.setNavigationBarColor(Color.parseColor("#F2F4F7"));
+        View decor = win.getDecorView();
+        decor.setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+
+        mView = new BloodView(this);
+        mView.setId(0x20270001);
+        mView.setDarkStatusBarIcons(true);
+        setContentView(mView);
+
+        // Reload any saved daily photos asynchronously after first attach.
+        new Thread(this::loadAllSavedPhotos, "planner-photos").start();
+        // Reload persisted region settings if previously chosen.
+        new Thread(this::loadSavedSettings, "planner-settings").start();
+        // Send today's real local date so Blood enforces same-day photo/memory logging.
+        new Thread(this::postTodayDateDelayed, "planner-today").start();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        postTodayDate();
+    }
+
+    public static void setThemeDark(boolean dark) {
+        sDarkMode = dark;
+        MainActivity act = sInstance.get();
+        if (act == null) return;
+        act.runOnUiThread(() -> {
+            Window win = act.getWindow();
+            int bg = Color.parseColor(dark ? "#0D1117" : "#F2F4F7");
+            win.setStatusBarColor(bg);
+            win.setNavigationBarColor(bg);
+            View decor = win.getDecorView();
+            if (dark) {
+                decor.setSystemUiVisibility(0);
+            } else {
+                decor.setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            }
+            if (act.mView != null) {
+                act.mView.setDarkStatusBarIcons(!dark);
+            }
+        });
+    }
+
+    private void postTodayDateDelayed() {
+        try {
+            Thread.sleep(100);
+        } catch (InterruptedException ignored) {
+        }
+        postTodayDate();
+    }
+
+    private void postTodayDate() {
+        if (mView == null) return;
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        int y = cal.get(java.util.Calendar.YEAR);
+        int m = cal.get(java.util.Calendar.MONTH) + 1;
+        int d = cal.get(java.util.Calendar.DAY_OF_MONTH);
+        byte[] payload = new byte[] {
+            (byte) (y & 0xFF),
+            (byte) ((y >> 8) & 0xFF),
+            (byte) (m & 0xFF),
+            (byte) (d & 0xFF)
+        };
+        mView.postEvent(EV_TODAY, payload);
+    }
+
+    private void loadSavedSettings() {
+        try {
+            Thread.sleep(150);
+        } catch (InterruptedException ignored) {
+        }
+        android.content.SharedPreferences sp = getSharedPreferences("planner2027", MODE_PRIVATE);
+        if (!sp.contains("country")) return;
+        String code = sp.getString("country", "EG");
+        int wk = sp.getInt("weekend", 0);
+        int ws = sp.getInt("weekStart", 0);
+        String name = new Locale("", code).getDisplayCountry(Locale.ENGLISH);
+        postSettings(code, name, wk, ws);
+        fetchOrLoadHolidays(code);
+    }
+
+    private void postSettings(String code, String name, int wk, int ws) {
+        if (mView == null) return;
+        String payload = code + "|" + wk + "|" + ws + "|" + name;
+        mView.postEvent(EV_SETTINGS, payload.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private File holidayCacheFile(String code) {
+        File dir = new File(getFilesDir(), "holidays");
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return new File(dir, "2027-" + code.toUpperCase(Locale.US) + ".txt");
+    }
+
+    private void fetchOrLoadHolidays(String code) {
+        if ("EG".equalsIgnoreCase(code)) return;
+        new Thread(() -> {
+            String cc = code.toUpperCase(Locale.US);
+            File cache = holidayCacheFile(cc);
+            String lines = null;
+            if (cache.exists()) {
+                try (InputStream is = new java.io.FileInputStream(cache)) {
+                    byte[] data = new byte[(int) cache.length()];
+                    int n = is.read(data);
+                    if (n > 0) lines = new String(data, 0, n, StandardCharsets.UTF_8);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (lines == null || lines.trim().isEmpty()) {
+                HttpURLConnection conn = null;
+                try {
+                    URL url = new URL("https://date.nager.at/api/v3/PublicHolidays/2027/" + cc);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setConnectTimeout(6000);
+                    conn.setReadTimeout(6000);
+                    conn.setRequestMethod("GET");
+                    if (conn.getResponseCode() == 200) {
+                        BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                        StringBuilder sb = new StringBuilder();
+                        String ln;
+                        while ((ln = br.readLine()) != null) sb.append(ln);
+                        br.close();
+                        JSONArray arr = new JSONArray(sb.toString());
+                        StringBuilder out = new StringBuilder();
+                        for (int i = 0; i < arr.length(); i++) {
+                            JSONObject obj = arr.optJSONObject(i);
+                            if (obj == null) continue;
+                            String date = obj.optString("date", "");
+                            String name = obj.optString("name", obj.optString("localName", ""));
+                            if (date.length() >= 10 && !name.isEmpty()) {
+                                int m = Integer.parseInt(date.substring(5, 7));
+                                int d = Integer.parseInt(date.substring(8, 10));
+                                String cleanName = name.replace("|", "/").replace("\n", " ");
+                                out.append(m).append("|").append(d).append("|").append(cleanName).append("\n");
+                            }
+                        }
+                        lines = out.toString();
+                        if (!lines.isEmpty()) {
+                            try (FileOutputStream fos = new FileOutputStream(cache)) {
+                                fos.write(lines.getBytes(StandardCharsets.UTF_8));
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+            if (lines != null && !lines.isEmpty() && mView != null) {
+                String payload = cc + "\n" + lines;
+                mView.postEvent(EV_HOLIDAYS_LOADED, payload.getBytes(StandardCharsets.UTF_8));
+            }
+        }, "planner-holidays-" + code).start();
+    }
+
+    public static void openSettingsDialog(String currentCode, int currentWeekend, int currentWeekStart) {
+        MainActivity act = sInstance.get();
+        if (act == null) return;
+        act.runOnUiThread(() -> {
+            String[] isoCodes = Locale.getISOCountries();
+            List<String[]> countries = new ArrayList<>();
+            for (String code : isoCodes) {
+                if ("IL".equalsIgnoreCase(code)) continue;
+                String name = new Locale("", code).getDisplayCountry(Locale.ENGLISH);
+                if (name != null && !name.trim().isEmpty()) {
+                    countries.add(new String[] { code, name });
+                }
+            }
+            Collections.sort(countries, (a, b) -> a[1].compareToIgnoreCase(b[1]));
+
+            String[] labels = new String[countries.size()];
+            int selectedCountryIdx = 0;
+            String want = (currentCode == null || currentCode.isEmpty()) ? "EG" : currentCode.toUpperCase(Locale.US);
+            for (int i = 0; i < countries.size(); i++) {
+                labels[i] = countries.get(i)[1] + " (" + countries.get(i)[0] + ")";
+                if (countries.get(i)[0].equalsIgnoreCase(want)) selectedCountryIdx = i;
+            }
+
+            float density = act.getResources().getDisplayMetrics().density;
+            int padH = Math.round(20 * density);
+            int padV = Math.round(10 * density);
+
+            android.content.Context dctx = dialogCtx(act);
+            LinearLayout container = new LinearLayout(dctx);
+            container.setOrientation(LinearLayout.VERTICAL);
+            container.setPadding(padH, padV, padH, padV);
+
+            TextView cLabel = new TextView(dctx);
+            cLabel.setText("Country / Holidays");
+            cLabel.setPadding(0, 0, 0, Math.round(4 * density));
+            container.addView(cLabel);
+
+            Spinner countrySpinner = new Spinner(dctx);
+            countrySpinner.setAdapter(new ArrayAdapter<>(dctx, android.R.layout.simple_spinner_dropdown_item, labels));
+            countrySpinner.setSelection(selectedCountryIdx);
+            container.addView(countrySpinner);
+
+            TextView wLabel = new TextView(dctx);
+            wLabel.setText("Weekend");
+            wLabel.setPadding(0, Math.round(14 * density), 0, Math.round(4 * density));
+            container.addView(wLabel);
+
+            String[] weekendOptions = new String[] { "Fri & Sat", "Sat & Sun", "Sun only" };
+            Spinner weekendSpinner = new Spinner(dctx);
+            weekendSpinner.setAdapter(new ArrayAdapter<>(dctx, android.R.layout.simple_spinner_dropdown_item, weekendOptions));
+            weekendSpinner.setSelection(Math.max(0, Math.min(2, currentWeekend)));
+            container.addView(weekendSpinner);
+
+            TextView wsLabel = new TextView(dctx);
+            wsLabel.setText("Week starts on");
+            wsLabel.setPadding(0, Math.round(14 * density), 0, Math.round(4 * density));
+            container.addView(wsLabel);
+
+            String[] weekStartOptions = new String[] { "Sunday", "Monday" };
+            Spinner weekStartSpinner = new Spinner(dctx);
+            weekStartSpinner.setAdapter(new ArrayAdapter<>(dctx, android.R.layout.simple_spinner_dropdown_item, weekStartOptions));
+            weekStartSpinner.setSelection(Math.max(0, Math.min(1, currentWeekStart)));
+            container.addView(weekStartSpinner);
+
+            final boolean[] userInitDone = new boolean[] { false };
+            countrySpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override
+                public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                    if (!userInitDone[0]) {
+                        userInitDone[0] = true;
+                        return;
+                    }
+                    String code = countries.get(position)[0];
+                    weekendSpinner.setSelection(FRI_SAT_COUNTRIES.contains(code) ? 0 : 1);
+                    weekStartSpinner.setSelection(SUN_START_COUNTRIES.contains(code) ? 0 : 1);
+                }
+                @Override
+                public void onNothingSelected(AdapterView<?> parent) {}
+            });
+
+            new AlertDialog.Builder(dctx)
+                .setTitle("Settings")
+                .setView(container)
+                .setPositiveButton("Apply", (d, which) -> {
+                    int idx = countrySpinner.getSelectedItemPosition();
+                    String code = countries.get(idx)[0];
+                    String name = countries.get(idx)[1];
+                    int wk = weekendSpinner.getSelectedItemPosition();
+                    int ws = weekStartSpinner.getSelectedItemPosition();
+                    act.getSharedPreferences("planner2027", MODE_PRIVATE).edit()
+                        .putString("country", code)
+                        .putInt("weekend", wk)
+                        .putInt("weekStart", ws)
+                        .apply();
+                    act.postSettings(code, name, wk, ws);
+                    act.fetchOrLoadHolidays(code);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        });
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        MainActivity cur = sInstance.get();
+        if (cur == this) {
+            sInstance.clear();
+        }
+    }
+
+    public static void openMemoryDialog(String title, int month, int day, int mood, String prefill) {
+        MainActivity act = sInstance.get();
+        if (act == null) return;
+        act.runOnUiThread(() -> {
+            float density = act.getResources().getDisplayMetrics().density;
+            int padH = Math.round(20 * density);
+            int padV = Math.round(10 * density);
+
+            android.content.Context dctx = dialogCtx(act);
+            LinearLayout container = new LinearLayout(dctx);
+            container.setOrientation(LinearLayout.VERTICAL);
+            container.setPadding(padH, padV, padH, 0);
+
+            TextView moodLabel = new TextView(dctx);
+            moodLabel.setText("Mood");
+            moodLabel.setPadding(0, 0, 0, Math.round(4 * density));
+            container.addView(moodLabel);
+
+            String[] moodItems = new String[] { "1 / 5", "2 / 5", "3 / 5", "4 / 5", "5 / 5" };
+            final Spinner moodSpinner = new Spinner(dctx);
+            moodSpinner.setAdapter(new ArrayAdapter<>(dctx, android.R.layout.simple_spinner_dropdown_item, moodItems));
+            int mIdx = Math.max(0, Math.min(4, mood - 1));
+            moodSpinner.setSelection(mIdx);
+            container.addView(moodSpinner);
+
+            TextView noteLabel = new TextView(dctx);
+            noteLabel.setText("Memory");
+            noteLabel.setPadding(0, Math.round(12 * density), 0, Math.round(4 * density));
+            container.addView(noteLabel);
+
+            final EditText input = new EditText(dctx);
+            input.setHint("Write what happened today...");
+            input.setInputType(
+                InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            );
+            input.setMinLines(3);
+            input.setMaxLines(6);
+            if (prefill != null && !prefill.isEmpty()) {
+                input.setText(prefill);
+                input.setSelection(prefill.length());
+            }
+            container.addView(input);
+
+            AlertDialog dialog = new AlertDialog.Builder(dctx)
+                .setTitle(title == null || title.isEmpty() ? "Daily Memory" : title)
+                .setView(container)
+                .setPositiveButton("Save", (d, which) -> {
+                    String text = input.getText().toString().trim();
+                    if (!text.isEmpty() && act.mView != null) {
+                        int selMood = moodSpinner.getSelectedItemPosition() + 1;
+                        byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+                        byte[] payload = new byte[3 + utf8.length];
+                        payload[0] = (byte) (month & 0xFF);
+                        payload[1] = (byte) (day & 0xFF);
+                        payload[2] = (byte) (selMood & 0xFF);
+                        System.arraycopy(utf8, 0, payload, 3, utf8.length);
+                        act.mView.postEvent(EV_SAVE_MEMORY, payload);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .create();
+
+            Window w = dialog.getWindow();
+            if (w != null) {
+                w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            }
+            dialog.show();
+            input.requestFocus();
+        });
+    }
+
+    public static void confirmDeleteMemory(int month, int day, String label) {
+        MainActivity act = sInstance.get();
+        if (act == null) return;
+        act.runOnUiThread(() -> {
+            String msg = (label == null || label.isEmpty())
+                ? "Delete this memory?"
+                : "Delete memory for " + label + "?";
+            new AlertDialog.Builder(dialogCtx(act))
+                .setTitle("Delete Memory")
+                .setMessage(msg)
+                .setPositiveButton("Delete", (d, which) -> {
+                    if (act.mView != null) {
+                        byte[] payload = new byte[] { (byte) (month & 0xFF), (byte) (day & 0xFF) };
+                        act.mView.postEvent(EV_DELETE_MEMORY, payload);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        });
+    }
+
+    public static void openPhotoPicker(int month, int day) {
+        MainActivity act = sInstance.get();
+        if (act == null) return;
+        act.runOnUiThread(() -> {
+            act.mPendingMonth = month;
+            act.mPendingDay = day;
+            CharSequence[] options = new CharSequence[] {
+                "Take photo now",
+                "Choose from gallery"
+            };
+            new AlertDialog.Builder(dialogCtx(act))
+                .setTitle("Daily photo")
+                .setItems(options, (dialog, which) -> {
+                    if (which == 0) {
+                        Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                        try {
+                            act.startActivityForResult(cam, REQ_TAKE_PHOTO);
+                        } catch (Throwable ignored) {
+                            act.launchGallery();
+                        }
+                    } else {
+                        act.launchGallery();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        });
+    }
+
+    private void launchGallery() {
+        Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+        intent.setType("image/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(Intent.createChooser(intent, "Choose from gallery"), REQ_PICK_PHOTO);
+    }
+
+    public static void deletePhoto(int month, int day) {
+        MainActivity act = sInstance.get();
+        if (act == null) return;
+        File f = act.photoFile(month, day);
+        if (f.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        }
+    }
+
+    public static void openGoalDialog(String prefill) {
+        MainActivity act = sInstance.get();
+        if (act == null) return;
+        act.runOnUiThread(() -> {
+            android.content.Context dctx = dialogCtx(act);
+            final EditText input = new EditText(dctx);
+            input.setHint("Write your 2027 goal...");
+            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            input.setSingleLine(true);
+            if (prefill != null && !prefill.isEmpty()) {
+                input.setText(prefill);
+                input.setSelection(prefill.length());
+            }
+
+            FrameLayout wrap = new FrameLayout(dctx);
+            int padH = Math.round(20 * act.getResources().getDisplayMetrics().density);
+            int padV = Math.round(8 * act.getResources().getDisplayMetrics().density);
+            wrap.setPadding(padH, padV, padH, 0);
+            wrap.addView(input);
+
+            AlertDialog dialog = new AlertDialog.Builder(dctx)
+                .setTitle("New 2027 Goal")
+                .setView(wrap)
+                .setPositiveButton("Add", (d, which) -> {
+                    String text = input.getText().toString().trim();
+                    if (!text.isEmpty() && act.mView != null) {
+                        act.mView.postEvent(EV_ADD_GOAL, text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .create();
+
+            Window w = dialog.getWindow();
+            if (w != null) {
+                w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            }
+            dialog.show();
+            input.requestFocus();
+        });
+    }
+
+    public static void openEditGoalDialog(long id, String currentTitle) {
+        MainActivity act = sInstance.get();
+        if (act == null) return;
+        act.runOnUiThread(() -> {
+            android.content.Context dctx = dialogCtx(act);
+            final EditText input = new EditText(dctx);
+            input.setHint("Update your goal...");
+            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            input.setSingleLine(true);
+            String initial = currentTitle == null ? "" : currentTitle;
+            input.setText(initial);
+            input.setSelection(initial.length());
+
+            FrameLayout wrap = new FrameLayout(dctx);
+            int padH = Math.round(20 * act.getResources().getDisplayMetrics().density);
+            int padV = Math.round(8 * act.getResources().getDisplayMetrics().density);
+            wrap.setPadding(padH, padV, padH, 0);
+            wrap.addView(input);
+
+            AlertDialog dialog = new AlertDialog.Builder(dctx)
+                .setTitle("Edit Goal")
+                .setView(wrap)
+                .setPositiveButton("Save", (d, which) -> {
+                    String text = input.getText().toString().trim();
+                    if (!text.isEmpty() && act.mView != null) {
+                        byte[] utf8 = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                        byte[] payload = new byte[8 + utf8.length];
+                        for (int i = 0; i < 8; i++) {
+                            payload[i] = (byte) ((id >> (8 * i)) & 0xFFL);
+                        }
+                        System.arraycopy(utf8, 0, payload, 8, utf8.length);
+                        act.mView.postEvent(EV_EDIT_GOAL, payload);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .create();
+
+            Window w = dialog.getWindow();
+            if (w != null) {
+                w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            }
+            dialog.show();
+            input.requestFocus();
+        });
+    }
+
+    public static void confirmDeleteGoal(long id, String title) {
+        MainActivity act = sInstance.get();
+        if (act == null) return;
+        act.runOnUiThread(() -> {
+            String msg = (title == null || title.isEmpty())
+                ? "Are you sure you want to delete this goal?"
+                : "Delete \"" + title + "\"?";
+            new AlertDialog.Builder(dialogCtx(act))
+                .setTitle("Delete Goal")
+                .setMessage(msg)
+                .setPositiveButton("Delete", (d, which) -> {
+                    if (act.mView != null) {
+                        byte[] payload = new byte[8];
+                        for (int i = 0; i < 8; i++) {
+                            payload[i] = (byte) ((id >> (8 * i)) & 0xFFL);
+                        }
+                        act.mView.postEvent(EV_DELETE_GOAL, payload);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        });
+    }
+
+    private File photoDir() {
+        File dir = new File(getFilesDir(), "photos");
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    private File photoFile(int month, int day) {
+        String name = String.format(Locale.US, "2027-%02d-%02d.jpg", month, day);
+        return new File(photoDir(), name);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null) return;
+        final int month = mPendingMonth;
+        final int day = mPendingDay;
+        if (requestCode == REQ_PICK_PHOTO) {
+            Uri uri = data.getData();
+            if (uri == null) return;
+            new Thread(() -> handlePickedUri(uri, month, day), "planner-photo-import").start();
+        } else if (requestCode == REQ_TAKE_PHOTO) {
+            Bundle extras = data.getExtras();
+            if (extras == null) return;
+            Object obj = extras.get("data");
+            if (!(obj instanceof Bitmap)) return;
+            Bitmap bmp = (Bitmap) obj;
+            new Thread(() -> handleCapturedBitmap(bmp, month, day), "planner-photo-capture").start();
+        }
+    }
+
+    private void handleCapturedBitmap(Bitmap raw, int month, int day) {
+        try {
+            Bitmap scaled = scaleDown(raw, MAX_W, MAX_H);
+            File out = photoFile(month, day);
+            try (FileOutputStream fos = new FileOutputStream(out)) {
+                scaled.compress(Bitmap.CompressFormat.JPEG, 82, fos);
+            }
+            postBitmapToBlood(month, day, scaled);
+            if (scaled != raw) scaled.recycle();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void handlePickedUri(Uri uri, int month, int day) {
+        try (InputStream is = getContentResolver().openInputStream(uri)) {
+            if (is == null) return;
+            Bitmap raw = BitmapFactory.decodeStream(is);
+            if (raw == null) return;
+            Bitmap scaled = scaleDown(raw, MAX_W, MAX_H);
+            if (scaled != raw) raw.recycle();
+
+            File out = photoFile(month, day);
+            try (FileOutputStream fos = new FileOutputStream(out)) {
+                scaled.compress(Bitmap.CompressFormat.JPEG, 82, fos);
+            }
+            postBitmapToBlood(month, day, scaled);
+            scaled.recycle();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void loadAllSavedPhotos() {
+        try {
+            Thread.sleep(250);
+        } catch (InterruptedException ignored) {
+        }
+        File[] files = photoDir().listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            String name = f.getName();
+            if (!name.startsWith("2027-") || !name.endsWith(".jpg") || name.length() != 14) continue;
+            try {
+                int month = Integer.parseInt(name.substring(5, 7));
+                int day = Integer.parseInt(name.substring(8, 10));
+                Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
+                if (bmp == null) continue;
+                Bitmap scaled = scaleDown(bmp, MAX_W, MAX_H);
+                if (scaled != bmp) bmp.recycle();
+                postBitmapToBlood(month, day, scaled);
+                scaled.recycle();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static Bitmap scaleDown(Bitmap src, int maxW, int maxH) {
+        int w = src.getWidth();
+        int h = src.getHeight();
+        if (w <= maxW && h <= maxH) {
+            return src.getConfig() == Bitmap.Config.ARGB_8888
+                    ? src : src.copy(Bitmap.Config.ARGB_8888, false);
+        }
+        float ratio = Math.min((float) maxW / w, (float) maxH / h);
+        int nw = Math.max(1, Math.round(w * ratio));
+        int nh = Math.max(1, Math.round(h * ratio));
+        Bitmap resized = Bitmap.createScaledBitmap(src, nw, nh, true);
+        if (resized.getConfig() == Bitmap.Config.ARGB_8888) return resized;
+        Bitmap argb = resized.copy(Bitmap.Config.ARGB_8888, false);
+        resized.recycle();
+        return argb;
+    }
+
+    private void postBitmapToBlood(int month, int day, Bitmap bmp) {
+        if (mView == null) return;
+        int w = bmp.getWidth();
+        int h = bmp.getHeight();
+        ByteBuffer pxBuf = ByteBuffer.allocate(w * h * 4);
+        bmp.copyPixelsToBuffer(pxBuf);
+        byte[] rgba = pxBuf.array();
+
+        byte[] payload = new byte[6 + rgba.length];
+        payload[0] = (byte) (month & 0xFF);
+        payload[1] = (byte) (day & 0xFF);
+        payload[2] = (byte) (w & 0xFF);
+        payload[3] = (byte) ((w >> 8) & 0xFF);
+        payload[4] = (byte) (h & 0xFF);
+        payload[5] = (byte) ((h >> 8) & 0xFF);
+        System.arraycopy(rgba, 0, payload, 6, rgba.length);
+        mView.postEvent(EV_PHOTO_LOADED, payload);
+    }
+}

@@ -1,0 +1,1328 @@
+namespace planner2027
+
+extern service Bridge {
+    fn register_view(vm: u64) -> i32 = "blood_android_register_view"
+    fn init_photo_bridge(vm: u64) = "planner_photo_bridge_init"
+}
+
+extern service PhotoBridge {
+    fn open_picker(month: u32, day: u32) = "planner_open_photo_picker"
+    fn delete_photo(month: u32, day: u32) = "planner_delete_photo"
+    fn open_goal_dialog(prefill: [u8]) = "planner_open_goal_dialog"
+    fn open_edit_goal_dialog(id: u64, title: [u8]) = "planner_open_edit_goal_dialog"
+    fn confirm_delete_goal(id: u64, title: [u8]) = "planner_confirm_delete_goal"
+    fn open_settings(code: [u8], weekend: u32, week_start: u32) = "planner_open_settings"
+    fn open_memory_dialog(title: [u8], month: u32, day: u32, mood: u32, prefill: [u8]) = "planner_open_memory_dialog"
+    fn confirm_delete_memory(month: u32, day: u32, label: [u8]) = "planner_confirm_delete_memory"
+    fn set_theme(dark: u32) = "planner_set_theme"
+}
+
+@derive(Copy, Eq)
+pub enum Msg {
+    SetTab(Tab)
+    ToggleTheme
+    OpenSettings
+    SetCountry(Country)
+    SetWeekend(WeekendMode)
+    SetWeekStartMon(bool)
+    PrevMonth
+    NextMonth
+    PrevDay
+    NextDay
+    ToggleMonthPicker
+    SelectMonth(u64)
+    JumpToday
+    SelectDay(u64, u64)
+    ToggleGoal(u64)
+    EditGoal(u64)
+    DeleteGoal(u64)
+    QuickAddGoal(u64)
+    SetShowIcks(bool)
+    ToggleIck(u64)
+    EditIck(u64)
+    DeleteIck(u64)
+    QuickAddIck(u64)
+    OpenAddIck
+    SetMood(u64)
+    OpenMemoryLog
+    EditMemory(u64, u64)
+    DeleteMemory(u64, u64)
+    QuickSaveMemory(u64)
+    PickPhoto
+    RemovePhoto
+    OpenAddGoal
+    Noop
+}
+
+// ── Design Tokens (Architectural Cobalt & Alabaster / Obsidian) ──────────────
+
+@derive(Copy)
+struct Palette {
+    bg: ui.Color
+    surface: ui.Color
+    subtle: ui.Color
+    border: ui.Color
+    text: ui.Color
+    muted: ui.Color
+    accent: ui.Color
+    accent_soft: ui.Color
+    on_accent: ui.Color
+    signal: ui.Color
+    signal_soft: ui.Color
+    done: ui.Color
+    done_soft: ui.Color
+}
+
+fn palette(dark: bool) -> Palette {
+    if dark {
+        Palette {
+            bg:          ui.Color.srgb(13u8, 17u8, 23u8, 1.0)
+            surface:     ui.Color.srgb(22u8, 27u8, 34u8, 1.0)
+            subtle:      ui.Color.srgb(30u8, 36u8, 44u8, 1.0)
+            border:      ui.Color.srgb(48u8, 54u8, 61u8, 1.0)
+            text:        ui.Color.srgb(240u8, 246u8, 252u8, 1.0)
+            muted:       ui.Color.srgb(154u8, 165u8, 177u8, 1.0)
+            accent:      ui.Color.srgb(59u8, 130u8, 246u8, 1.0)
+            accent_soft: ui.Color.srgb(23u8, 37u8, 59u8, 1.0)
+            on_accent:   ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+            signal:      ui.Color.srgb(251u8, 146u8, 60u8, 1.0)
+            signal_soft: ui.Color.srgb(45u8, 28u8, 18u8, 1.0)
+            done:        ui.Color.srgb(45u8, 212u8, 191u8, 1.0)
+            done_soft:   ui.Color.srgb(16u8, 43u8, 40u8, 1.0)
+        }
+    } else {
+        Palette {
+            bg:          ui.Color.srgb(242u8, 244u8, 247u8, 1.0)
+            surface:     ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+            subtle:      ui.Color.srgb(233u8, 237u8, 242u8, 1.0)
+            border:      ui.Color.srgb(218u8, 224u8, 232u8, 1.0)
+            text:        ui.Color.srgb(17u8, 24u8, 39u8, 1.0)
+            muted:       ui.Color.srgb(91u8, 100u8, 114u8, 1.0)
+            accent:      ui.Color.srgb(29u8, 78u8, 216u8, 1.0)
+            accent_soft: ui.Color.srgb(232u8, 239u8, 253u8, 1.0)
+            on_accent:   ui.Color.srgb(255u8, 255u8, 255u8, 1.0)
+            signal:      ui.Color.srgb(194u8, 65u8, 12u8, 1.0)
+            signal_soft: ui.Color.srgb(255u8, 240u8, 232u8, 1.0)
+            done:        ui.Color.srgb(15u8, 118u8, 110u8, 1.0)
+            done_soft:   ui.Color.srgb(230u8, 245u8, 243u8, 1.0)
+        }
+    }
+}
+
+fn quick_goal_title(idx: u64) -> str {
+    match idx {
+        0u64 => "Workout 3x every week"
+        1u64 => "Learn a new skill"
+        2u64 => "Build savings habit"
+        3u64 => "Travel somewhere new"
+        4u64 => "Ship a big project"
+        _ => "More time with family"
+    }
+}
+
+fn quick_ick_title(idx: u64) -> str {
+    match idx {
+        0u64 => "Doomscrolling before bed"
+        1u64 => "Skipping water or meals"
+        2u64 => "Late-night snacking"
+        3u64 => "Saying yes to everything"
+        4u64 => "Procrastinating hard tasks"
+        _ => "Comparing myself to others"
+    }
+}
+
+fn quick_goal_cat(idx: u64) -> Category {
+    match idx {
+        0u64 => .Health
+        1u64 => .Personal
+        2u64 => .Finance
+        3u64 => .Travel
+        4u64 => .Work
+        _ => .Personal
+    }
+}
+
+fn quick_memory_text(idx: u64) -> str {
+    match idx {
+        0u64 => "Great productive day!"
+        1u64 => "Quality time with family"
+        2u64 => "Relaxing weekend"
+        _ => "Small win worth remembering"
+    }
+}
+
+fn pad_hv(h: f32, v: f32) -> ui.Insets {
+    ui.Insets { left: h, top: v, right: h, bottom: v }
+}
+
+fn cfont(pt: f32, face: u8) -> ui.Font {
+    let f = ui.Font.sized(pt, face)
+    f.align = .Center
+    f
+}
+
+fn draw_progress_bar(mut v: ui.View<Msg>, key: str, done: u64, total: u64, fill_col: ui.Color, track_col: ui.Color) {
+    let pct: u64 = if total == 0u64 { 0u64 } else { (done * 100u64) / total }
+    let capped: u64 = if pct > 100u64 { 100u64 } else { pct }
+    let bar_w: f32 = 340.0 * capped.to_f32() / 100.0
+    let track_st = v.style(ui.Style { bg: .Some(track_col), radius: 99.0, clip_children: true })
+    let fill_st = v.style(ui.Style { bg: .Some(fill_col), radius: 99.0 })
+    v.row("${key}_track", ui.Box { w: .Fill, h: .Fixed(6.0), style: track_st }) { mut v =>
+        if bar_w > 0.0 {
+            v.col("${key}_fill", ui.Box { w: .Fixed(bar_w), h: .Fixed(6.0), style: fill_st }) { mut _v => }
+        }
+    }
+}
+
+fn draw_tab_bar(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
+    let tabs: [Tab; 4] = [.Month, .Holidays, .Goals, .Memories]
+    let labels: [str; 4] = ["Month", "Holidays", "Goals", "Memories"]
+    let bar = v.style(ui.Style {
+        bg: .Some(p.surface)
+        radius: 14.0
+        corners: .Squircle
+        pad: ui.Insets.all(4.0)
+        border_w: 1.0
+        border: .Some(p.border)
+    })
+    v.row("tabs", ui.Box { w: .Fill, gap: 4.0, style: bar }) { mut v =>
+        for i in 0u64..4u64 {
+            let active = s.tab == tabs[i]
+            let st = v.style(ui.Style {
+                bg: .Some(if active { p.accent } else { p.surface })
+                border_w: 0.0
+                color: .Some(if active { p.on_accent } else { p.muted })
+                radius: 10.0
+                pad: pad_hv(6.0, 10.0)
+                text_align: .Some(.Center)
+                font: cfont(13.0, if active { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+            })
+            v.button_box("tab_${i}", labels[i], .Fill, .Hug, st, .SetTab(tabs[i]))
+        }
+    }
+}
+
+fn draw_month_view(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
+    let card = v.style(ui.Style {
+        bg: .Some(p.surface)
+        radius: 16.0
+        corners: .Squircle
+        pad: ui.Insets.all(14.0)
+        border_w: 1.0
+        border: .Some(p.border)
+    })
+    let nav_btn = v.style(ui.Style {
+        bg: .Some(p.surface)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 10.0
+        pad: pad_hv(8.0, 9.0)
+        color: .Some(p.text)
+        text_align: .Some(.Center)
+        font: cfont(15.0, ui.FACE_SEMIBOLD)
+    })
+    let nav_btn_dim = v.style(ui.Style {
+        bg: .Some(p.subtle)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 10.0
+        pad: pad_hv(8.0, 9.0)
+        color: .Some(p.muted)
+        text_align: .Some(.Center)
+        font: cfont(15.0, ui.FACE_SEMIBOLD)
+    })
+    let month_picker_btn = v.style(ui.Style {
+        bg: .Some(if s.show_month_picker { p.accent_soft } else { p.surface })
+        border_w: 1.0
+        border: .Some(if s.show_month_picker { p.accent } else { p.border })
+        radius: 10.0
+        pad: pad_hv(12.0, 9.0)
+        color: .Some(if s.show_month_picker { p.accent } else { p.text })
+        text_align: .Some(.Center)
+        font: cfont(15.0, ui.FACE_SEMIBOLD)
+    })
+    let at_today = s.is_at_today()
+    let today_btn = v.style(ui.Style {
+        bg: .Some(if at_today { p.subtle } else { p.accent_soft })
+        border_w: 1.0
+        border: .Some(if at_today { p.border } else { p.accent })
+        radius: 10.0
+        pad: pad_hv(11.0, 9.0)
+        color: .Some(if at_today { p.muted } else { p.accent })
+        text_align: .Some(.Center)
+        font: cfont(12.0, ui.FACE_SEMIBOLD)
+    })
+    let day_step_btn = v.style(ui.Style {
+        bg: .Some(p.bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 9.0
+        pad: pad_hv(6.0, 6.0)
+        color: .Some(p.text)
+        text_align: .Some(.Center)
+        font: cfont(15.0, ui.FACE_SEMIBOLD)
+    })
+    let day_step_dim = v.style(ui.Style {
+        bg: .Some(p.subtle)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 9.0
+        pad: pad_hv(6.0, 6.0)
+        color: .Some(p.muted)
+        text_align: .Some(.Center)
+        font: cfont(15.0, ui.FACE_SEMIBOLD)
+    })
+    let primary_btn = v.style(ui.Style {
+        bg: .Some(p.accent)
+        color: .Some(p.on_accent)
+        radius: 10.0
+        pad: pad_hv(14.0, 10.0)
+        text_align: .Some(.Center)
+        font: cfont(13.0, ui.FACE_SEMIBOLD)
+    })
+    let secondary_btn = v.style(ui.Style {
+        bg: .Some(p.accent_soft)
+        color: .Some(p.accent)
+        radius: 10.0
+        pad: pad_hv(14.0, 10.0)
+        text_align: .Some(.Center)
+        font: cfont(13.0, ui.FACE_SEMIBOLD)
+    })
+    let muted = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD) })
+    let legend_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
+    let wkend_hdr = v.style(ui.Style { color: .Some(p.signal), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD) })
+
+    let m = s.sel_month
+    let total = days_in_month(m)
+    let offset = month_start_offset(m, s.week_start_mon)
+    let at_first_m = m == 1u64
+    let at_last_m = m == 12u64
+    let picker_arrow = if s.show_month_picker { "▴" } else { "▾" }
+    let today_lbl = if s.today_year == YEAR { "Today" } else { "Jan 1" }
+
+    v.col("month_wrap", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+        v.row("month_nav", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            v.button_box("prev_m", "‹", .Fixed(40.0), .Hug, if at_first_m { nav_btn_dim } else { nav_btn }, .PrevMonth)
+            v.button_box("m_picker_tgl", "${month_name(m)} ${picker_arrow}", .Fill, .Hug, month_picker_btn, .ToggleMonthPicker)
+            v.button_box("today_btn", today_lbl, .Hug, .Hug, today_btn, .JumpToday)
+            v.button_box("next_m", "›", .Fixed(40.0), .Hug, if at_last_m { nav_btn_dim } else { nav_btn }, .NextMonth)
+        }
+
+        if s.show_month_picker {
+            let picker_hdr_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD) })
+            v.col("month_picker", ui.Box { w: .Fill, gap: 6.0, style: card }) { mut v =>
+                v.row("mp_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    v.text("mp_lbl", "JUMP TO MONTH · 2027", picker_hdr_st)
+                    v.space()
+                    v.text("mp_close", "Tap month", legend_st)
+                }
+                for pr in 0u64..2u64 {
+                    v.row("mpr_${pr}", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                        for pc in 0u64..6u64 {
+                            let pm = pr * 6u64 + pc + 1u64
+                            let is_cur = pm == s.sel_month
+                            let is_now_m = s.today_year == YEAR && s.today_month == pm
+                            let has_h = s.month_has_holiday(pm)
+                            let has_p = s.month_has_photo(pm)
+                            let has_m = s.month_has_memory(pm)
+                            let pm_st = v.style(ui.Style {
+                                bg: .Some(if is_cur { p.accent } else { p.bg })
+                                border_w: if is_now_m && !is_cur { 1.5 } else { 1.0 }
+                                border: .Some(if is_now_m || is_cur { p.accent } else { p.border })
+                                radius: 10.0
+                                pad: pad_hv(2.0, 7.0)
+                            })
+                            let pm_txt_st = v.style(ui.Style {
+                                color: .Some(if is_cur { p.on_accent } else if is_now_m { p.accent } else { p.text })
+                                font: ui.Font.sized(12.0, if is_cur || is_now_m { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+                            })
+                            let pd_h = v.style(ui.Style { bg: .Some(if is_cur { p.on_accent } else { p.signal }), radius: 99.0 })
+                            let pd_p = v.style(ui.Style { bg: .Some(if is_cur { p.on_accent } else { p.accent }), radius: 99.0 })
+                            let pd_m = v.style(ui.Style { bg: .Some(if is_cur { p.on_accent } else { p.done }), radius: 99.0 })
+                            v.col("pm_${pm}", ui.Box { w: .Fill, align: .Center, gap: 4.0, style: pm_st }) { mut v =>
+                                v.on_click(.SelectMonth(pm))
+                                v.text("pmt_${pm}", month_short(pm), pm_txt_st)
+                                v.row("pmd_${pm}", ui.Box { h: .Fixed(5.0), gap: 2.0, align: .Center, justify: .Center }) { mut v =>
+                                    if has_h {
+                                        v.col("pmh_${pm}", ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: pd_h }) { mut _v => }
+                                    }
+                                    if has_p {
+                                        v.col("pmp_${pm}", ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: pd_p }) { mut _v => }
+                                    }
+                                    if has_m {
+                                        v.col("pmm_${pm}", ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: pd_m }) { mut _v => }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        v.col("cal_card", ui.Box { w: .Fill, gap: 5.0, style: card }) { mut v =>
+            v.row("wd_row", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                for col_i in 0u64..7u64 {
+                    let wd = col_weekday(col_i, s.week_start_mon)
+                    let is_wk = is_weekend_wd(wd, s.weekend_mode)
+                    v.col("wd_${col_i}", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                        v.text("wdt_${col_i}", weekday_short(wd), if is_wk { wkend_hdr } else { muted })
+                    }
+                }
+            }
+
+            for row_i in 0u64..6u64 {
+                v.row("cal_r_${row_i}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    for col_i in 0u64..7u64 {
+                        let slot = row_i * 7u64 + col_i
+                        if slot < offset || slot >= offset + total {
+                            v.col("emp_${slot}", ui.Box { w: .Fill, h: .Fixed(44.0) }) { mut _v => }
+                        } else {
+                            let d = slot - offset + 1u64
+                            let is_sel = d == s.sel_day
+                            let is_td = s.is_today(m, d)
+                            let is_wk = is_weekend_in(m, d, s.weekend_mode)
+                            let is_hol = s.is_active_holiday(m, d)
+                            let has_photo = s.has_photo(m, d)
+                            let has_mem = s.has_memory(m, d)
+
+                            let bg_col = if is_sel {
+                                p.accent
+                            } else if is_hol {
+                                p.signal_soft
+                            } else if is_wk {
+                                p.subtle
+                            } else {
+                                p.bg
+                            }
+                            let fg_col = if is_sel {
+                                p.on_accent
+                            } else if is_hol {
+                                p.signal
+                            } else if is_td {
+                                p.accent
+                            } else {
+                                p.text
+                            }
+                            let cell_st = v.style(ui.Style {
+                                bg: .Some(bg_col)
+                                border_w: if is_td && !is_sel { 1.5 } else { 0.0 }
+                                border: if is_td && !is_sel { .Some(p.accent) } else { .None }
+                                radius: 10.0
+                                pad: ui.Insets { left: 2.0, top: 6.0, right: 2.0, bottom: 5.0 }
+                            })
+                            let num_st = v.style(ui.Style {
+                                color: .Some(fg_col)
+                                text_align: .Some(.Center)
+                                font: cfont(13.0, if is_sel || is_hol || is_td { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+                            })
+                            let hol_dot_st = v.style(ui.Style {
+                                bg: .Some(if is_sel { p.on_accent } else { p.signal })
+                                radius: 99.0
+                            })
+                            let photo_dot_st = v.style(ui.Style {
+                                bg: .Some(if is_sel { p.on_accent } else { p.accent })
+                                radius: 99.0
+                            })
+                            let mem_dot_st = v.style(ui.Style {
+                                bg: .Some(if is_sel { p.on_accent } else { p.done })
+                                radius: 99.0
+                            })
+                            v.col("d_${d}", ui.Box { w: .Fill, h: .Fixed(46.0), align: .Center, gap: 4.0, style: cell_st }) { mut v =>
+                                v.on_click(.SelectDay(m, d))
+                                v.text("dn_${d}", "${d}", num_st)
+                                v.row("dots_${d}", ui.Box { h: .Fixed(6.0), gap: 3.0, align: .Center, justify: .Center }) { mut v =>
+                                    if is_hol {
+                                        v.col("dh_${d}", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: hol_dot_st }) { mut _v => }
+                                    }
+                                    if has_photo {
+                                        v.col("dp_${d}", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: photo_dot_st }) { mut _v => }
+                                    }
+                                    if has_mem {
+                                        v.col("dm_${d}", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: mem_dot_st }) { mut _v => }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            let leg_h_dot = v.style(ui.Style { bg: .Some(p.signal), radius: 99.0 })
+            let leg_p_dot = v.style(ui.Style { bg: .Some(p.accent), radius: 99.0 })
+            let leg_m_dot = v.style(ui.Style { bg: .Some(p.done), radius: 99.0 })
+            v.row("cal_legend", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                v.row("lh_wrap", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                    v.col("lh_d", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: leg_h_dot }) { mut _v => }
+                    v.text("leg_h", "Holiday", legend_st)
+                }
+                v.row("lp_wrap", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                    v.col("lp_d", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: leg_p_dot }) { mut _v => }
+                    v.text("leg_p", "Photo", legend_st)
+                }
+                v.row("lm_wrap", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                    v.col("lm_d", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: leg_m_dot }) { mut _v => }
+                    v.text("leg_m", "Memory", legend_st)
+                }
+                v.space()
+                v.text("leg_c", "${s.country_code_str}", legend_st)
+            }
+        }
+
+        // Selected Day Hero Card with asymmetric date badge
+        let badge_st = v.style(ui.Style {
+            bg: .Some(p.accent_soft)
+            radius: 12.0
+            pad: pad_hv(12.0, 9.0)
+        })
+        let badge_wd_st = v.style(ui.Style { color: .Some(p.accent), font: ui.Font.sized(10.0, ui.FACE_SEMIBOLD) })
+        let badge_num_st = v.style(ui.Style { color: .Some(p.accent), font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+        let sel_title = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
+        let sub_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+        let hol_pill_st = v.style(ui.Style {
+            bg: .Some(p.signal_soft)
+            color: .Some(p.signal)
+            radius: 8.0
+            pad: pad_hv(10.0, 6.0)
+            font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+        })
+        let wd_name = weekday_short(weekday(s.sel_month, s.sel_day))
+        let doy = day_of_year(s.sel_month, s.sel_day)
+        let wk_tag = if is_weekend_in(s.sel_month, s.sel_day, s.weekend_mode) { "Weekend" } else { "Workday" }
+        let day_str = if s.sel_day < 10u64 { "0${s.sel_day}" } else { "${s.sel_day}" }
+
+        let at_first_day = doy == 1u64
+        let at_last_day = doy == 365u64
+        v.col("sel_card", ui.Box { w: .Fill, gap: 10.0, style: card }) { mut v =>
+            v.row("sel_top", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+                v.col("date_badge", ui.Box { w: .Fixed(60.0), align: .Center, gap: 1.0, style: badge_st }) { mut v =>
+                    v.text("db_wd", wd_name, badge_wd_st)
+                    v.text("db_d", day_str, badge_num_st)
+                }
+                v.col("sel_info", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                    v.text("sel_hd", "${month_name(s.sel_month)} ${s.sel_day}, 2027", sel_title)
+                    v.text("sel_meta", "Day ${doy} of 365 · ${wk_tag}", sub_st)
+                }
+                v.row("day_steppers", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+                    v.button_box("prev_d", "‹", .Fixed(34.0), .Hug, if at_first_day { day_step_dim } else { day_step_btn }, .PrevDay)
+                    v.button_box("next_d", "›", .Fixed(34.0), .Hug, if at_last_day { day_step_dim } else { day_step_btn }, .NextDay)
+                }
+            }
+            if s.active_holiday_on(s.sel_month, s.sel_day) is .Some(h) {
+                v.text("sel_hol", "${h.name} · ${h.note}", hol_pill_st)
+            }
+            if s.photo_for(s.sel_month, s.sel_day) is .Some(ph) {
+                v.image("sel_photo", ui.Size { w: ph.w.to_f32(), h: ph.h.to_f32() }, ph.image_id)
+            }
+            for mem in s.memories {
+                if mem.month == s.sel_month && mem.day == s.sel_day {
+                    v.text("sel_mem", "“${mem.text}”  (${mem.mood}/5)", sub_st)
+                }
+            }
+            let can_log = s.can_log_day(s.sel_month, s.sel_day)
+            if can_log {
+                v.row("sel_actions", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.button_box("pick_ph_m", if s.has_photo(s.sel_month, s.sel_day) { "Replace photo" } else { "+ Daily photo" }, .Fill, .Hug, primary_btn, .PickPhoto)
+                    v.button_box("open_mem", if s.has_memory(s.sel_month, s.sel_day) { "Edit memory" } else { "Log memory" }, .Fill, .Hug, secondary_btn, .OpenMemoryLog)
+                }
+            } else {
+                let lock_st = v.style(ui.Style {
+                    bg: .Some(p.subtle)
+                    color: .Some(p.muted)
+                    radius: 9.0
+                    pad: pad_hv(10.0, 8.0)
+                    font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+                })
+                v.text("sel_lock", s.day_lock_message(s.sel_month, s.sel_day), lock_st)
+            }
+        }
+    }
+}
+
+fn draw_holidays_view(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
+    let card = v.style(ui.Style {
+        bg: .Some(p.surface)
+        radius: 16.0
+        corners: .Squircle
+        pad: ui.Insets.all(14.0)
+        border_w: 1.0
+        border: .Some(p.border)
+    })
+    let row_card = v.style(ui.Style {
+        bg: .Some(p.bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 12.0
+        pad: pad_hv(10.0, 9.0)
+    })
+    let date_pill = v.style(ui.Style {
+        bg: .Some(p.signal_soft)
+        radius: 8.0
+        pad: pad_hv(8.0, 6.0)
+    })
+    let date_pill_txt = v.style(ui.Style {
+        color: .Some(p.signal)
+        text_align: .Some(.Center)
+        font: cfont(11.0, ui.FACE_SEMIBOLD)
+    })
+    let cfg_btn = v.style(ui.Style {
+        bg: .Some(p.accent_soft)
+        color: .Some(p.accent)
+        radius: 9.0
+        pad: pad_hv(11.0, 7.0)
+        text_align: .Some(.Center)
+        font: cfont(12.0, ui.FACE_SEMIBOLD)
+    })
+    let h_name_st = v.style(ui.Style {
+        color: .Some(p.text)
+        font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD)
+    })
+    let title_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let list = s.active_holidays()
+    let ws_name = if s.week_start_mon { "Mon" } else { "Sun" }
+
+    v.col("hol_wrap", ui.Box { w: .Fill, gap: 8.0, style: card }) { mut v =>
+        v.row("hol_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            v.col("hol_titles", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.text("hol_note", "${s.country_name_str} Holidays", title_st)
+                v.text("hol_sub", "${list.len()} dates · ${weekend_label(s.weekend_mode)} · Week ${ws_name}", muted)
+            }
+            v.button_box("hol_cfg", "Change", .Hug, .Hug, cfg_btn, .OpenSettings)
+        }
+        if list.len() == 0u64 {
+            v.text("hol_empty", "No offline holidays cached for ${s.country_name_str}. Connect to the internet and re-apply in Settings.", muted)
+        }
+        for i in 0u64..list.len() {
+            let h = list[i]
+            let tag = if h.estimated { " (est.)" } else { "" }
+            let wd = weekday_short(weekday(h.month, h.day))
+            let badge = "${month_short(h.month)} ${h.day}"
+            v.row("hrow_${i}", ui.Box { w: .Fill, gap: 10.0, align: .Center, style: row_card }) { mut v =>
+                v.on_click(.SelectDay(h.month, h.day))
+                v.col("hp_${i}", ui.Box { w: .Fixed(64.0), align: .Center, justify: .Center, style: date_pill }) { mut v =>
+                    v.text("hpt_${i}", badge, date_pill_txt)
+                }
+                v.col("htw_${i}", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                    v.text("hol_${i}", "${h.name}${tag}", h_name_st)
+                    v.text("hwd_${i}", "${wd} · ${h.note}", muted)
+                }
+            }
+        }
+    }
+}
+
+fn draw_goals_view(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
+    let card = v.style(ui.Style {
+        bg: .Some(p.surface)
+        radius: 16.0
+        corners: .Squircle
+        pad: ui.Insets.all(14.0)
+        border_w: 1.0
+        border: .Some(p.border)
+    })
+    let btn_st = v.style(ui.Style {
+        bg: .Some(p.bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 9.0
+        pad: pad_hv(10.0, 9.0)
+        color: .Some(p.text)
+        text_align: .Some(.Center)
+        font: cfont(12.0, ui.FACE_SEMIBOLD)
+    })
+    let done_item_st = v.style(ui.Style {
+        bg: .Some(p.done_soft)
+        color: .Some(p.done)
+        radius: 9.0
+        pad: pad_hv(10.0, 9.0)
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+    })
+    let dropped_item_st = v.style(ui.Style {
+        bg: .Some(p.signal_soft)
+        color: .Some(p.signal)
+        radius: 9.0
+        pad: pad_hv(10.0, 9.0)
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+    })
+    let primary_btn = v.style(ui.Style {
+        bg: .Some(p.accent)
+        color: .Some(p.on_accent)
+        radius: 10.0
+        pad: pad_hv(12.0, 10.0)
+        text_align: .Some(.Center)
+        font: cfont(13.0, ui.FACE_SEMIBOLD)
+    })
+    let ick_btn = v.style(ui.Style {
+        bg: .Some(p.signal)
+        color: .Some(p.on_accent)
+        radius: 10.0
+        pad: pad_hv(12.0, 10.0)
+        text_align: .Some(.Center)
+        font: cfont(13.0, ui.FACE_SEMIBOLD)
+    })
+    let sub_bar = v.style(ui.Style {
+        bg: .Some(p.surface)
+        radius: 12.0
+        pad: ui.Insets.all(4.0)
+        border_w: 1.0
+        border: .Some(p.border)
+    })
+    let sub_inactive = v.style(ui.Style {
+        bg: .Some(p.surface)
+        border_w: 0.0
+        color: .Some(p.muted)
+        radius: 8.0
+        pad: pad_hv(8.0, 9.0)
+        text_align: .Some(.Center)
+        font: cfont(13.0, ui.FACE_REGULAR)
+    })
+    let title_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let done_count = s.goals_done_count()
+    let icks_done = s.icks_done_count()
+
+    v.col("goals_wrap", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+        v.row("subtabs", ui.Box { w: .Fill, gap: 4.0, style: sub_bar }) { mut v =>
+            v.button_box("st_goals", "Goals (${s.goals.len()})", .Fill, .Hug, if !s.show_icks { primary_btn } else { sub_inactive }, .SetShowIcks(false))
+            v.button_box("st_icks", "Ick List (${s.icks.len()})", .Fill, .Hug, if s.show_icks { ick_btn } else { sub_inactive }, .SetShowIcks(true))
+        }
+
+        if s.show_icks {
+            v.col("ick_list_card", ui.Box { w: .Fill, gap: 8.0, style: card }) { mut v =>
+                v.row("ik_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    v.text("ik_hd", "2027 Ick List", title_st)
+                    v.space()
+                    v.text("ik_cnt", "${icks_done}/${s.icks.len()} dropped", muted)
+                }
+                draw_progress_bar(mut v, "ick_prog", icks_done, s.icks.len(), p.signal, p.subtle)
+                v.text("ik_sub", "Habits & patterns to leave behind in 2027", muted)
+                v.button_box("add_ick_btn", "+ New Ick", .Fill, .Hug, ick_btn, .OpenAddIck)
+                if s.icks.len() == 0u64 {
+                    v.text("ik_empty", "Nothing listed yet. Pick a prompt below to get started.", muted)
+                }
+                for ick in s.icks {
+                    let prefix = if ick.done { "✓ " } else { "○ " }
+                    let row_st = if ick.done { dropped_item_st } else { btn_st }
+                    v.row("ir_${ick.id}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.button_box("it_${ick.id}", "${prefix}${ick.title}", .Fill, .Hug, row_st, .ToggleIck(ick.id))
+                        v.button_box("ie_${ick.id}", "Edit", .Hug, .Hug, btn_st, .EditIck(ick.id))
+                        v.button_box("id_${ick.id}", "✕", .Fixed(36.0), .Hug, btn_st, .DeleteIck(ick.id))
+                    }
+                }
+            }
+
+            v.col("quick_icks", ui.Box { w: .Fill, gap: 7.0, style: card }) { mut v =>
+                v.text("qi_title", "Quick-add prompts", title_st)
+                v.row("qi_r0", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    v.button_box("qi0", "Doomscrolling", .Fill, .Hug, btn_st, .QuickAddIck(0u64))
+                    v.button_box("qi1", "Skipping meals", .Fill, .Hug, btn_st, .QuickAddIck(1u64))
+                }
+                v.row("qi_r1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    v.button_box("qi2", "Late snacking", .Fill, .Hug, btn_st, .QuickAddIck(2u64))
+                    v.button_box("qi3", "Over-committing", .Fill, .Hug, btn_st, .QuickAddIck(3u64))
+                }
+                v.row("qi_r2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    v.button_box("qi4", "Procrastinating", .Fill, .Hug, btn_st, .QuickAddIck(4u64))
+                    v.button_box("qi5", "Comparing self", .Fill, .Hug, btn_st, .QuickAddIck(5u64))
+                }
+            }
+        } else {
+            v.col("goal_list_card", ui.Box { w: .Fill, gap: 8.0, style: card }) { mut v =>
+                v.row("gl_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                    v.text("gl_hd", "The Year's Goals", title_st)
+                    v.space()
+                    v.text("gl_cnt", "${done_count}/${s.goals.len()} done", muted)
+                }
+                draw_progress_bar(mut v, "goal_prog", done_count, s.goals.len(), p.done, p.subtle)
+                v.button_box("add_goal_btn", "+ New Goal", .Fill, .Hug, primary_btn, .OpenAddGoal)
+                if s.goals.len() == 0u64 {
+                    v.text("gl_empty", "No goals yet. Add your first 2027 target.", muted)
+                }
+                for goal in s.goals {
+                    let prefix = if goal.done { "✓ " } else { "○ " }
+                    let row_st = if goal.done { done_item_st } else { btn_st }
+                    v.row("gr_${goal.id}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                        v.button_box("gt_${goal.id}", "${prefix}${goal.title}", .Fill, .Hug, row_st, .ToggleGoal(goal.id))
+                        v.button_box("ge_${goal.id}", "Edit", .Hug, .Hug, btn_st, .EditGoal(goal.id))
+                        v.button_box("gd_${goal.id}", "✕", .Fixed(36.0), .Hug, btn_st, .DeleteGoal(goal.id))
+                    }
+                }
+            }
+
+            v.col("quick_goals", ui.Box { w: .Fill, gap: 7.0, style: card }) { mut v =>
+                v.text("qg_title", "Quick-add prompts", title_st)
+                v.row("qg_r0", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    v.button_box("qg0", "Workout habit", .Fill, .Hug, btn_st, .QuickAddGoal(0u64))
+                    v.button_box("qg1", "Learn a skill", .Fill, .Hug, btn_st, .QuickAddGoal(1u64))
+                }
+                v.row("qg_r1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    v.button_box("qg2", "Savings habit", .Fill, .Hug, btn_st, .QuickAddGoal(2u64))
+                    v.button_box("qg3", "Travel in 2027", .Fill, .Hug, btn_st, .QuickAddGoal(3u64))
+                }
+                v.row("qg_r2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    v.button_box("qg4", "Ship a project", .Fill, .Hug, btn_st, .QuickAddGoal(4u64))
+                    v.button_box("qg5", "Family time", .Fill, .Hug, btn_st, .QuickAddGoal(5u64))
+                }
+            }
+        }
+    }
+}
+
+fn draw_memories_view(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
+    let card = v.style(ui.Style {
+        bg: .Some(p.surface)
+        radius: 16.0
+        corners: .Squircle
+        pad: ui.Insets.all(14.0)
+        border_w: 1.0
+        border: .Some(p.border)
+    })
+    let entry_card = v.style(ui.Style {
+        bg: .Some(p.bg)
+        radius: 12.0
+        pad: ui.Insets.all(11.0)
+        border_w: 1.0
+        border: .Some(p.border)
+    })
+    let btn_st = v.style(ui.Style {
+        bg: .Some(p.bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 9.0
+        pad: pad_hv(10.0, 9.0)
+        color: .Some(p.text)
+        text_align: .Some(.Center)
+        font: cfont(12.0, ui.FACE_SEMIBOLD)
+    })
+    let primary_btn = v.style(ui.Style {
+        bg: .Some(p.accent)
+        color: .Some(p.on_accent)
+        radius: 10.0
+        pad: pad_hv(12.0, 10.0)
+        text_align: .Some(.Center)
+        font: cfont(13.0, ui.FACE_SEMIBOLD)
+    })
+    let mood_pill = v.style(ui.Style {
+        bg: .Some(p.accent_soft)
+        color: .Some(p.accent)
+        radius: 7.0
+        pad: pad_hv(8.0, 4.0)
+        font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+    })
+    let photo_pill = v.style(ui.Style {
+        bg: .Some(p.done_soft)
+        color: .Some(p.done)
+        radius: 7.0
+        pad: pad_hv(8.0, 4.0)
+        font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+    })
+    let title_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
+    let body_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+    let muted = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let has_cur_photo = s.has_photo(s.sel_month, s.sel_day)
+    let has_cur_mem = s.has_memory(s.sel_month, s.sel_day)
+    let can_log_cur = s.can_log_day(s.sel_month, s.sel_day)
+    let lock_st = v.style(ui.Style {
+        bg: .Some(p.subtle)
+        color: .Some(p.muted)
+        radius: 9.0
+        pad: pad_hv(10.0, 8.0)
+        font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+    })
+
+    v.col("mem_wrap", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+        v.col("mem_photo_card", ui.Box { w: .Fill, gap: 9.0, style: card }) { mut v =>
+            v.row("mp_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                v.text("mp_title", "Daily Photo · ${month_short(s.sel_month)} ${s.sel_day}", title_st)
+                v.space()
+                v.text("mp_cnt", "${s.photos.len()} saved", muted)
+            }
+            if s.photo_for(s.sel_month, s.sel_day) is .Some(ph) {
+                v.image("day_photo", ui.Size { w: ph.w.to_f32(), h: ph.h.to_f32() }, ph.image_id)
+            } else {
+                v.text("mp_empty", "Capture one photo for this day — from camera or gallery.", muted)
+            }
+            if can_log_cur {
+                v.row("mp_btns", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.button_box("pick_ph", if has_cur_photo { "Replace photo" } else { "+ Pick daily photo" }, .Fill, .Hug, primary_btn, .PickPhoto)
+                    if has_cur_photo {
+                        v.button_box("rm_ph", "Remove", .Hug, .Hug, btn_st, .RemovePhoto)
+                    }
+                }
+            } else {
+                v.text("mp_lock", s.day_lock_message(s.sel_month, s.sel_day), lock_st)
+            }
+        }
+
+        if can_log_cur {
+            v.button_box("write_mem_btn", if has_cur_mem { "Edit ${month_short(s.sel_month)} ${s.sel_day} memory" } else { "+ Log memory" }, .Fill, .Hug, primary_btn, .OpenMemoryLog)
+        }
+
+        v.col("mem_list", ui.Box { w: .Fill, gap: 8.0, style: card }) { mut v =>
+            v.row("ml_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                v.text("ml_hd", "Captured Timeline", title_st)
+                v.space()
+                v.text("ml_cnt", "${s.memories.len()} / 365", muted)
+            }
+            if s.memories.len() == 0u64 {
+                v.text("ml_emp", "No memories captured yet.", muted)
+            }
+            for i in 0u64..s.memories.len() {
+                let mem = s.memories[i]
+                let can_edit_mem = s.can_log_day(mem.month, mem.day)
+                v.col("mcard_${i}", ui.Box { w: .Fill, gap: 6.0, style: entry_card }) { mut v =>
+                    v.row("mh_${i}", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                        v.text("md_${i}", "${month_short(mem.month)} ${mem.day}", title_st)
+                        v.text("mm_${i}", "Mood ${mem.mood}/5", mood_pill)
+                        if s.has_photo(mem.month, mem.day) {
+                            v.text("mph_${i}", "Photo", photo_pill)
+                        }
+                        v.space()
+                        if can_edit_mem {
+                            v.button_box("med_${i}", "Edit", .Hug, .Hug, btn_st, .EditMemory(mem.month, mem.day))
+                            v.button_box("mdl_${i}", "✕", .Fixed(34.0), .Hug, btn_st, .DeleteMemory(mem.month, mem.day))
+                        }
+                    }
+                    v.text("mt_${i}", mem.text, body_st)
+                }
+            }
+        }
+    }
+}
+
+pub fn draw(s: PlannerState, mut v: ui.View<Msg>) {
+    let p = palette(s.dark)
+    let root = v.style(ui.Style {
+        bg: .Some(p.bg)
+        pad: ui.Insets {
+            left: 12.0
+            top: 8.0
+            right: 12.0
+            bottom: 4.0
+        }
+    })
+    let title = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(24.0, ui.FACE_SEMIBOLD) })
+    let eyebrow = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD) })
+    let action_btn = v.style(ui.Style {
+        bg: .Some(p.surface)
+        border_w: 1.0
+        border: .Some(p.border)
+        radius: 10.0
+        pad: pad_hv(11.0, 7.0)
+        color: .Some(p.text)
+        text_align: .Some(.Center)
+        font: cfont(12.0, ui.FACE_SEMIBOLD)
+    })
+
+    let doy = day_of_year(s.sel_month, s.sel_day)
+    let pct = (doy * 100u64) / 365u64
+
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 11.0, style: root }) { mut v =>
+        v.col("header_block", ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
+            v.row("header", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                v.col("brand", ui.Box { gap: 1.0 }) { mut v =>
+                    v.text("app_title", "2027", title)
+                    v.text("app_sub", "Day ${doy} of 365 · ${pct}%", eyebrow)
+                }
+                v.space()
+                v.button_box("settings_btn", "Settings", .Hug, .Hug, action_btn, .OpenSettings)
+                v.button_box("theme_tgl", if s.dark { "Light" } else { "Dark" }, .Hug, .Hug, action_btn, .ToggleTheme)
+            }
+            draw_progress_bar(mut v, "year_prog", doy, 365u64, p.accent, p.subtle)
+        }
+        draw_tab_bar(s, mut v, p)
+        v.scroll("content_scroll", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            match s.tab {
+                .Month => draw_month_view(s, mut v, p)
+                .Holidays => draw_holidays_view(s, mut v, p)
+                .Goals => draw_goals_view(s, mut v, p)
+                .Memories => draw_memories_view(s, mut v, p)
+            }
+        }
+    }
+}
+
+pub fn on(mut s: PlannerState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .SetTab(tab) => { s.tab = tab }
+        .ToggleTheme => { s.dark = !s.dark; s.dirty = true }
+        .OpenSettings => { s.pending_settings = true }
+        .SetCountry(c) => {
+            s.country = c
+            s.weekend_mode = default_weekend(c)
+            s.week_start_mon = default_week_start_monday(c)
+            s.dirty = true
+        }
+        .SetWeekend(w) => {
+            s.weekend_mode = w
+            s.dirty = true
+        }
+        .SetWeekStartMon(mon) => {
+            s.week_start_mon = mon
+            s.dirty = true
+        }
+        .PrevMonth => s.step_month(-1i64)
+        .NextMonth => s.step_month(1i64)
+        .PrevDay => s.step_day(-1i64)
+        .NextDay => s.step_day(1i64)
+        .ToggleMonthPicker => { s.show_month_picker = !s.show_month_picker }
+        .SelectMonth(m) => s.select_month(m)
+        .JumpToday => s.jump_today()
+        .SelectDay(m, d) => {
+            s.select_day(m, d)
+            s.show_month_picker = false
+            s.tab = .Month
+        }
+        .ToggleGoal(id) => s.toggle_goal(id)
+        .EditGoal(id) => {
+            s.active_dialog_is_ick = false
+            s.pending_edit_goal_id = id
+        }
+        .DeleteGoal(id) => {
+            s.active_dialog_is_ick = false
+            s.pending_delete_goal_id = id
+        }
+        .QuickAddGoal(idx) => {
+            s.active_dialog_is_ick = false
+            s.pending_add_goal_prefill = quick_goal_title(idx)
+            s.pending_add_goal = true
+        }
+        .SetShowIcks(show) => { s.show_icks = show }
+        .ToggleIck(id) => s.toggle_ick(id)
+        .EditIck(id) => {
+            s.active_dialog_is_ick = true
+            s.pending_edit_goal_id = id
+        }
+        .DeleteIck(id) => {
+            s.active_dialog_is_ick = true
+            s.pending_delete_goal_id = id
+        }
+        .QuickAddIck(idx) => {
+            s.active_dialog_is_ick = true
+            s.pending_add_goal_prefill = quick_ick_title(idx)
+            s.pending_add_goal = true
+        }
+        .OpenAddIck => {
+            s.active_dialog_is_ick = true
+            s.pending_add_goal_prefill = ""
+            s.pending_add_goal = true
+        }
+        .SetMood(m) => { s.memory_mood = m }
+        .OpenMemoryLog => {
+            if s.can_log_day(s.sel_month, s.sel_day) {
+                s.pending_memory_month = s.sel_month
+                s.pending_memory_day = s.sel_day
+                s.pending_memory_mood = s.memory_mood_for(s.sel_month, s.sel_day)
+                s.pending_memory_prefill = s.memory_text_for(s.sel_month, s.sel_day)
+                s.pending_memory_dialog = true
+            }
+        }
+        .EditMemory(m, d) => {
+            if s.can_log_day(m, d) {
+                s.pending_memory_month = m
+                s.pending_memory_day = d
+                s.pending_memory_mood = s.memory_mood_for(m, d)
+                s.pending_memory_prefill = s.memory_text_for(m, d)
+                s.pending_memory_dialog = true
+            }
+        }
+        .DeleteMemory(m, d) => {
+            if s.can_log_day(m, d) {
+                s.pending_del_mem_month = m
+                s.pending_del_mem_day = d
+            }
+        }
+        .QuickSaveMemory(idx) => {
+            if s.can_log_day(s.sel_month, s.sel_day) {
+                s.pending_memory_month = s.sel_month
+                s.pending_memory_day = s.sel_day
+                s.pending_memory_mood = s.memory_mood
+                s.pending_memory_prefill = quick_memory_text(idx)
+                s.pending_memory_dialog = true
+            }
+        }
+        .PickPhoto => {
+            if s.can_log_day(s.sel_month, s.sel_day) { s.pending_pick = true }
+        }
+        .RemovePhoto => {
+            if s.can_log_day(s.sel_month, s.sel_day) { s.pending_remove = true }
+        }
+        .OpenAddGoal => {
+            s.active_dialog_is_ick = false
+            s.pending_add_goal_prefill = ""
+            s.pending_add_goal = true
+        }
+        .Noop => {}
+    }
+    move cmds
+}
+
+// ── Android BloodView ABI & JNI exports ───────────────────────────────────────
+
+struct HostSlot {
+    state: PlannerState
+    surface: ui.android.Surface<Msg>
+    last_dark: u64 = 2u64
+}
+
+@export("JNI_OnLoad")
+pub fn jni_on_load(vm: u64, reserved: u64) -> i32 needs { Bridge } {
+    let _ = reserved
+    Bridge.init_photo_bridge(vm)
+    Bridge.register_view(vm)
+}
+
+@export("blood_android_open")
+pub fn android_open(snapshot: [u8]) -> u64 {
+    let st = if snapshot.len() > 0u64 {
+        PlannerState.decode_snapshot(snapshot)
+    } else {
+        PlannerState.new()
+    }
+    let theme: ui.tokens.Theme = if st.dark { .Dark } else { .Light }
+    let slot = HostSlot {
+        state: st
+        surface: ui.android.Surface.new<Msg>(320u64, theme)
+    }
+    match std.hot.try_box_new<HostSlot>(move slot) {
+        .Ok(h) => h
+        .Err(_) => 0u64
+    }
+}
+
+@export("blood_android_close")
+pub fn android_close(handle: u64) -> bool {
+    std.hot.try_box_drop<HostSlot>(handle)
+}
+
+priv fn handle_photo_payload(mut slot: HostSlot, handle: u64, text: [u8]) needs { ui.WindowHost } {
+    if text.len() < 6u64 { return }
+    let m = text[0u64].to_u64()
+    let d = text[1u64].to_u64()
+    let w = text[2u64].to_u64() + (text[3u64].to_u64() << 8u64)
+    let h = text[4u64].to_u64() + (text[5u64].to_u64() << 8u64)
+    let expected = 6u64 + w * h * 4u64
+    if w == 0u64 || h == 0u64 || text.len() < expected { return }
+    let rgba = text[6u64..expected]
+    let raw_id = ui.WindowHost.image(handle, 0u64, rgba, w, h).to_u32()
+    if raw_id == 0u32 { return }
+    let img_id = ui.ImageId { raw: raw_id }
+    if slot.state.set_photo(m, d, w, h, img_id) is .Some(old_id) {
+        if !old_id.is_none() {
+            let _ = ui.WindowHost.release_image(handle, old_id.raw.to_u64())
+        }
+    }
+    slot.surface.inner.window.invalidate()
+}
+
+@export("blood_android_event")
+pub fn android_event(
+    handle: u64,
+    kind: u32,
+    mods: u32,
+    a: i32,
+    b: i32,
+    now_ns: u64,
+    reduce_motion: bool,
+    text: [u8],
+) -> u32 needs { ui.WindowHost, PhotoBridge } {
+    let _ = reduce_motion
+    let .Some(slot) = std.hot.try_box_take<HostSlot>(handle) else { return 0u32 }
+
+    if kind == ui.android.EV_EDGES {
+        if ui.android.Edges.decode(text) is .Some(edges) {
+            let ins = edges.combined()
+            slot.state.inset_top = ins.top
+            slot.state.inset_bottom = ins.bottom
+            slot.state.inset_left = ins.left
+            slot.state.inset_right = ins.right
+            slot.surface.inner.window.invalidate()
+        }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_PHOTO_LOADED {
+        handle_photo_payload(mut slot, handle, text)
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_ADD_GOAL {
+        let goal_text = std.text.from_utf8_slice(text) catch { _ => "" }
+        if !goal_text.trim().is_empty() {
+            if slot.state.active_dialog_is_ick {
+                slot.state.add_ick(goal_text)
+            } else {
+                slot.state.add_goal(goal_text, .Personal)
+            }
+            slot.surface.inner.window.invalidate()
+        }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_EDIT_GOAL {
+        if text.len() > 8u64 {
+            let id = std.bytes.load_u64_le(text, 0u64)
+            let rest = text[8u64..text.len()]
+            let goal_text = std.text.from_utf8_slice(rest) catch { _ => "" }
+            if !goal_text.trim().is_empty() {
+                if slot.state.active_dialog_is_ick {
+                    slot.state.update_ick(id, goal_text)
+                } else {
+                    slot.state.update_goal(id, goal_text)
+                }
+                slot.surface.inner.window.invalidate()
+            }
+        }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_DELETE_GOAL {
+        if text.len() >= 8u64 {
+            let id = std.bytes.load_u64_le(text, 0u64)
+            if slot.state.active_dialog_is_ick {
+                slot.state.delete_ick(id)
+            } else {
+                slot.state.delete_goal(id)
+            }
+            slot.surface.inner.window.invalidate()
+        }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_SETTINGS {
+        let payload = std.text.from_utf8_slice(text) catch { _ => "" }
+        if !payload.is_empty() {
+            slot.state.apply_settings_payload(payload)
+            slot.surface.inner.window.invalidate()
+        }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_HOLIDAYS_LOADED {
+        let payload = std.text.from_utf8_slice(text) catch { _ => "" }
+        if !payload.is_empty() {
+            slot.state.apply_holidays_payload(payload)
+            slot.surface.inner.window.invalidate()
+        }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_TODAY {
+        if text.len() >= 4u64 {
+            let y = text[0u64].to_u64() + (text[1u64].to_u64() << 8u64)
+            let m = text[2u64].to_u64()
+            let d = text[3u64].to_u64()
+            if y >= 2000u64 && m >= 1u64 && m <= 12u64 && d >= 1u64 && d <= 31u64 {
+                slot.state.today_year = y
+                slot.state.today_month = m
+                slot.state.today_day = d
+                slot.surface.inner.window.invalidate()
+            }
+        }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_SAVE_MEMORY {
+        if text.len() > 3u64 {
+            let m = text[0u64].to_u64()
+            let d = text[1u64].to_u64()
+            let mood = text[2u64].to_u64()
+            let rest = text[3u64..text.len()]
+            let mem_text = std.text.from_utf8_slice(rest) catch { _ => "" }
+            if slot.state.can_log_day(m, d) && !mem_text.trim().is_empty() {
+                slot.state.save_memory(m, d, mem_text, mood)
+                slot.surface.inner.window.invalidate()
+            }
+        }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_DELETE_MEMORY {
+        if text.len() >= 2u64 {
+            let m = text[0u64].to_u64()
+            let d = text[1u64].to_u64()
+            if slot.state.can_log_day(m, d) {
+                slot.state.delete_memory(m, d)
+                slot.surface.inner.window.invalidate()
+            }
+        }
+    } else {
+        let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
+        ui.android.route_with(mut slot.surface.inner.window, mut slot.state, ev, draw, on)
+        if slot.state.pending_memory_dialog {
+            let prefill = slot.state.pending_memory_prefill.clone()
+            let m = slot.state.pending_memory_month
+            let d = slot.state.pending_memory_day
+            let mood = slot.state.pending_memory_mood
+            slot.state.pending_memory_dialog = false
+            slot.state.pending_memory_prefill = ""
+            let d_title = "Memory · ${month_short(m)} ${d}"
+            let t_bytes = std.bytes.of_str(d_title)
+            let p_bytes = std.bytes.of_str(prefill)
+            PhotoBridge.open_memory_dialog(t_bytes.view_of(), m.to_u32(), d.to_u32(), mood.to_u32(), p_bytes.view_of())
+        }
+        if slot.state.pending_del_mem_month != 0u64 {
+            let m = slot.state.pending_del_mem_month
+            let d = slot.state.pending_del_mem_day
+            slot.state.pending_del_mem_month = 0u64
+            slot.state.pending_del_mem_day = 0u64
+            let lbl = "${month_short(m)} ${d}"
+            let l_bytes = std.bytes.of_str(lbl)
+            PhotoBridge.confirm_delete_memory(m.to_u32(), d.to_u32(), l_bytes.view_of())
+        }
+        if slot.state.pending_settings {
+            slot.state.pending_settings = false
+            let c_bytes = std.bytes.of_str(slot.state.country_code_str.clone())
+            let wk = weekend_idx(slot.state.weekend_mode)
+            let ws: u32 = if slot.state.week_start_mon { 1u32 } else { 0u32 }
+            PhotoBridge.open_settings(c_bytes.view_of(), wk, ws)
+        }
+        if slot.state.pending_pick {
+            slot.state.pending_pick = false
+            PhotoBridge.open_picker(slot.state.sel_month.to_u32(), slot.state.sel_day.to_u32())
+        }
+        if slot.state.pending_add_goal {
+            let prefill = slot.state.pending_add_goal_prefill.clone()
+            slot.state.pending_add_goal = false
+            slot.state.pending_add_goal_prefill = ""
+            let pre_bytes = std.bytes.of_str(prefill)
+            PhotoBridge.open_goal_dialog(pre_bytes.view_of())
+        }
+        if slot.state.pending_edit_goal_id != 0u64 {
+            let id = slot.state.pending_edit_goal_id
+            slot.state.pending_edit_goal_id = 0u64
+            let cur_title = if slot.state.active_dialog_is_ick { slot.state.ick_title_for(id) } else { slot.state.goal_title_for(id) }
+            let t_bytes = std.bytes.of_str(cur_title)
+            PhotoBridge.open_edit_goal_dialog(id, t_bytes.view_of())
+        }
+        if slot.state.pending_delete_goal_id != 0u64 {
+            let id = slot.state.pending_delete_goal_id
+            slot.state.pending_delete_goal_id = 0u64
+            let cur_title = if slot.state.active_dialog_is_ick { slot.state.ick_title_for(id) } else { slot.state.goal_title_for(id) }
+            let t_bytes = std.bytes.of_str(cur_title)
+            PhotoBridge.confirm_delete_goal(id, t_bytes.view_of())
+        }
+        if slot.state.pending_remove {
+            slot.state.pending_remove = false
+            if slot.state.remove_photo(slot.state.sel_month, slot.state.sel_day) is .Some(old_id) {
+                if !old_id.is_none() {
+                    let _ = ui.WindowHost.release_image(handle, old_id.raw.to_u64())
+                }
+            }
+            PhotoBridge.delete_photo(slot.state.sel_month.to_u32(), slot.state.sel_day.to_u32())
+            slot.surface.inner.window.invalidate()
+        }
+        if kind == ui.engine.EV_TICK {
+            slot.surface.frame_with(slot.state, handle, draw)
+        }
+    }
+
+    let cur_dark: u64 = if slot.state.dark { 1u64 } else { 0u64 }
+    if cur_dark != slot.last_dark {
+        slot.last_dark = cur_dark
+        PhotoBridge.set_theme(cur_dark.to_u32())
+    }
+
+    let dirty = slot.state.dirty
+    slot.state.dirty = false
+    let req = slot.surface.requests(0u32, dirty)
+    let _ = std.hot.try_box_put<HostSlot>(handle, move slot)
+    req
+}
+
+@export("blood_android_snapshot")
+pub fn android_snapshot(handle: u64, mut out: [u8]) -> u64 {
+    let needed: u64 = 0u64
+    let _ = std.hot.try_with_box<HostSlot, ()>(handle) { slot =>
+        let raw = slot.state.encode_snapshot()
+        needed = raw.len()
+        if out.len() >= needed && needed > 0u64 {
+            let i: u64 = 0u64
+            while i < needed {
+                out[i] = raw[i]
+                i += 1u64
+            }
+        }
+    }
+    needed
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        ui.run("2027 Planner", 412.0, 820.0, PlannerState.new(), draw, on)
+    }
+}
