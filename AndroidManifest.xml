@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.edris.planner2027"
+    package="com.edris.yearbook2027"
     android:versionCode="2"
     android:versionName="0.2.0">
 
@@ -15,16 +15,16 @@
     </queries>
 
     <application
-        android:label="2027 Planner"
+        android:label="Yearbook 2027"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:hasCode="true"
         android:allowBackup="true"
-        android:theme="@style/Theme.Planner2027">
+        android:theme="@style/Theme.Yearbook2027">
 
         <activity
-            android:name="com.edris.planner2027.MainActivity"
-            android:label="2027 Planner"
+            android:name="com.edris.yearbook2027.MainActivity"
+            android:label="Yearbook 2027"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|density"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">

@@ -1,4 +1,4 @@
-package com.edris.planner2027;
+package com.edris.yearbook2027;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -139,11 +139,11 @@ public class MainActivity extends Activity {
         setContentView(mView);
 
         // Reload any saved daily selfies asynchronously after first attach.
-        new Thread(this::loadAllSavedPhotos, "planner-photos").start();
+        new Thread(this::loadAllSavedPhotos, "yearbook-photos").start();
         // Reload persisted region settings and test-unlock toggle if previously chosen.
-        new Thread(this::loadSavedSettings, "planner-settings").start();
+        new Thread(this::loadSavedSettings, "yearbook-settings").start();
         // Send today's real local date so Blood enforces same-day photo/memory logging.
-        new Thread(this::postTodayDateDelayed, "planner-today").start();
+        new Thread(this::postTodayDateDelayed, "yearbook-today").start();
     }
 
     @Override
@@ -202,7 +202,7 @@ public class MainActivity extends Activity {
             Thread.sleep(150);
         } catch (InterruptedException ignored) {
         }
-        android.content.SharedPreferences sp = getSharedPreferences("planner2027", MODE_PRIVATE);
+        android.content.SharedPreferences sp = getSharedPreferences("yearbook2027", MODE_PRIVATE);
         boolean testUnlock = sp.getBoolean("testUnlock", false);
         postTestUnlock(testUnlock);
         if (!sp.contains("country")) return;
@@ -292,7 +292,7 @@ public class MainActivity extends Activity {
                 String payload = cc + "\n" + lines;
                 mView.postEvent(EV_HOLIDAYS_LOADED, payload.getBytes(StandardCharsets.UTF_8));
             }
-        }, "planner-holidays-" + code).start();
+        }, "yearbook-holidays-" + code).start();
     }
 
     public static void openSettingsDialog(String currentCode, int currentWeekend, int currentWeekStart) {
@@ -373,7 +373,7 @@ public class MainActivity extends Activity {
             labLabel.setPadding(0, 0, 0, Math.round(6 * density));
             container.addView(labLabel);
 
-            android.content.SharedPreferences sp = act.getSharedPreferences("planner2027", MODE_PRIVATE);
+            android.content.SharedPreferences sp = act.getSharedPreferences("yearbook2027", MODE_PRIVATE);
             CheckBox unlockBox = new CheckBox(dctx);
             unlockBox.setText("Unlock same-day lock (testing)");
             unlockBox.setChecked(sp.getBoolean("testUnlock", false));
@@ -388,7 +388,7 @@ public class MainActivity extends Activity {
                     return;
                 }
                 Toast.makeText(act, "Generating 12 demo selfies...", Toast.LENGTH_SHORT).show();
-                new Thread(act::seedDemoSelfies, "planner-seed-selfies").start();
+                new Thread(act::seedDemoSelfies, "yearbook-seed-selfies").start();
             });
             container.addView(seedSelfiesBtn);
 
@@ -398,7 +398,7 @@ public class MainActivity extends Activity {
             clearBtn.setOnClickListener(v -> new AlertDialog.Builder(dctx)
                 .setTitle("Clear all selfies?")
                 .setMessage("This deletes all saved daily selfies on this device.")
-                .setPositiveButton("Clear", (dd, ww) -> new Thread(act::clearAllPhotos, "planner-clear").start())
+                .setPositiveButton("Clear", (dd, ww) -> new Thread(act::clearAllPhotos, "yearbook-clear").start())
                 .setNegativeButton("Cancel", null)
                 .show());
             container.addView(clearBtn);
@@ -432,7 +432,7 @@ public class MainActivity extends Activity {
                     int wk = weekendSpinner.getSelectedItemPosition();
                     int ws = weekStartSpinner.getSelectedItemPosition();
                     boolean unlock = unlockBox.isChecked();
-                    act.getSharedPreferences("planner2027", MODE_PRIVATE).edit()
+                    act.getSharedPreferences("yearbook2027", MODE_PRIVATE).edit()
                         .putString("country", code)
                         .putInt("weekend", wk)
                         .putInt("weekStart", ws)
@@ -584,7 +584,7 @@ public class MainActivity extends Activity {
                 ContentValues cv = new ContentValues();
                 cv.put(MediaStore.Images.Media.DISPLAY_NAME, "p2027_pending_" + System.currentTimeMillis() + ".jpg");
                 cv.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
-                cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Planner2027");
+                cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Yearbook2027");
                 mPendingCameraUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
                 if (mPendingCameraUri != null) {
                     cam.putExtra(MediaStore.EXTRA_OUTPUT, mPendingCameraUri);
@@ -830,7 +830,7 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_PICK_PHOTO && data != null) {
             Uri uri = data.getData();
             if (uri == null) return;
-            new Thread(() -> handlePickedUri(uri, month, day), "planner-photo-import").start();
+            new Thread(() -> handlePickedUri(uri, month, day), "yearbook-photo-import").start();
         } else if (requestCode == REQ_TAKE_PHOTO) {
             if (mPendingCameraUri != null) {
                 final Uri camUri = mPendingCameraUri;
@@ -841,12 +841,12 @@ public class MainActivity extends Activity {
                         getContentResolver().delete(camUri, null, null);
                     } catch (Throwable ignored) {
                     }
-                }, "planner-photo-capture").start();
+                }, "yearbook-photo-capture").start();
             } else if (data != null && data.getExtras() != null) {
                 Object obj = data.getExtras().get("data");
                 if (obj instanceof Bitmap) {
                     Bitmap bmp = (Bitmap) obj;
-                    new Thread(() -> handleCapturedBitmap(bmp, month, day), "planner-photo-capture").start();
+                    new Thread(() -> handleCapturedBitmap(bmp, month, day), "yearbook-photo-capture").start();
                 }
             }
         }
@@ -1159,8 +1159,8 @@ public class MainActivity extends Activity {
 
                 String suffix = vertical ? "9x16" : "1x1";
                 String outName = (monthFilter > 0
-                    ? String.format(Locale.US, "Planner2027_%s_%s_%d.mp4", MONTH_SHORT[monthFilter], suffix, System.currentTimeMillis())
-                    : String.format(Locale.US, "Planner2027_Year_%s_%d.mp4", suffix, System.currentTimeMillis()));
+                    ? String.format(Locale.US, "Yearbook2027_%s_%s_%d.mp4", MONTH_SHORT[monthFilter], suffix, System.currentTimeMillis())
+                    : String.format(Locale.US, "Yearbook2027_Year_%s_%d.mp4", suffix, System.currentTimeMillis()));
                 Uri videoUri = saveMp4ToGallery(tmpMp4, outName);
                 //noinspection ResultOfMethodCallIgnored
                 tmpMp4.delete();
@@ -1171,7 +1171,7 @@ public class MainActivity extends Activity {
                     if (videoUri != null) {
                         new AlertDialog.Builder(dialogCtx(this))
                             .setTitle("Video ready!")
-                            .setMessage("Saved to Movies/Planner2027/" + outName)
+                            .setMessage("Saved to Movies/Yearbook2027/" + outName)
                             .setPositiveButton("Play", (d, w) -> {
                                 Intent view = new Intent(Intent.ACTION_VIEW);
                                 view.setDataAndType(videoUri, "video/mp4");
@@ -1197,7 +1197,7 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "Video export failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
                 });
             }
-        }, "planner-video-export").start();
+        }, "yearbook-video-export").start();
     }
 
     private static long[] drainEncoder(
@@ -1240,7 +1240,7 @@ public class MainActivity extends Activity {
             cv.put(MediaStore.Video.Media.DISPLAY_NAME, fileName);
             cv.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
             if (Build.VERSION.SDK_INT >= 29) {
-                cv.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Planner2027");
+                cv.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Yearbook2027");
                 cv.put(MediaStore.Video.Media.IS_PENDING, 1);
             }
             uri = getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cv);

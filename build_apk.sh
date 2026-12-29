@@ -15,7 +15,7 @@ rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR/lib/arm64-v8a" "$OUT_DIR/classes" "$OUT_DIR/dex"
 
 echo "==> Building Blood cdylib for android-arm64 (BloodView)..."
-blood build planner2027.main --emit cdylib --target android-arm64 -o "$OUT_DIR/lib/arm64-v8a/libapp.so"
+blood build yearbook2027.main --emit cdylib --target android-arm64 -o "$OUT_DIR/lib/arm64-v8a/libapp.so"
 
 echo "==> Compiling Java (BloodView + MainActivity)..."
 "$JAVA_HOME/bin/javac" \
@@ -23,7 +23,7 @@ echo "==> Compiling Java (BloodView + MainActivity)..."
   -cp "$PLATFORM_JAR" \
   -d "$OUT_DIR/classes" \
   "$BLOOD_JAVA_DIR"/org/bloodlang/ui/*.java \
-  java/com/edris/planner2027/MainActivity.java
+  java/com/edris/yearbook2027/MainActivity.java
 
 echo "==> Converting bytecode to DEX..."
 CLASS_FILES=()
@@ -43,12 +43,12 @@ echo "==> Packaging APK with aapt2..."
   -I "$PLATFORM_JAR" \
   --manifest AndroidManifest.xml \
   "$OUT_DIR/res.zip" \
-  -o "$OUT_DIR/planner2027-unaligned.apk"
+  -o "$OUT_DIR/yearbook2027-unaligned.apk"
 
 python3 - "$OUT_DIR" <<'PY'
 import os, sys, zipfile
 out_dir = sys.argv[1]
-apk_path = os.path.join(out_dir, "planner2027-unaligned.apk")
+apk_path = os.path.join(out_dir, "yearbook2027-unaligned.apk")
 with zipfile.ZipFile(apk_path, "a", compression=zipfile.ZIP_STORED) as zf:
     dex_dir = os.path.join(out_dir, "dex")
     for f in os.listdir(dex_dir):
@@ -64,8 +64,8 @@ PY
 
 echo "==> Aligning APK..."
 "$BUILD_TOOLS/zipalign" -f -p 4 \
-  "$OUT_DIR/planner2027-unaligned.apk" \
-  "$OUT_DIR/planner2027-aligned.apk"
+  "$OUT_DIR/yearbook2027-unaligned.apk" \
+  "$OUT_DIR/yearbook2027-aligned.apk"
 
 KEYSTORE="build/debug.keystore"
 mkdir -p build
@@ -75,14 +75,14 @@ if [ ! -f "$KEYSTORE" ]; then
     -storepass android -keypass android \
     -alias androiddebugkey \
     -keyalg RSA -keysize 2048 -validity 10000 \
-    -dname "CN=2027 Planner,O=Local,C=EG" >/dev/null 2>&1
+    -dname "CN=Yearbook 2027,O=Local,C=EG" >/dev/null 2>&1
 fi
 
 echo "==> Signing APK..."
 "$BUILD_TOOLS/apksigner" sign \
   --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
-  --out "$OUT_DIR/planner2027.apk" \
-  "$OUT_DIR/planner2027-aligned.apk"
+  --out "$OUT_DIR/yearbook2027.apk" \
+  "$OUT_DIR/yearbook2027-aligned.apk"
 
-ls -lh "$OUT_DIR/planner2027.apk"
-echo "Built: $OUT_DIR/planner2027.apk"
+ls -lh "$OUT_DIR/yearbook2027.apk"
+echo "Built: $OUT_DIR/yearbook2027.apk"

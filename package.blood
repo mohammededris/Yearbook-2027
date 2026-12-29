@@ -1,6 +1,6 @@
 Package {
-    name: "planner2027"
-    entry: "planner2027.main"
+    name: "yearbook2027"
+    entry: "yearbook2027.main"
     deps: [
         Dep {
             name: "ui"
@@ -19,17 +19,17 @@ Package {
             "blood_android_event",
             "blood_android_snapshot",
             "blood_android_register_view",
-            "planner_photo_bridge_init",
-            "planner_open_photo_picker",
-            "planner_delete_photo",
-            "planner_open_goal_dialog",
-            "planner_open_edit_goal_dialog",
-            "planner_confirm_delete_goal",
-            "planner_open_settings",
-            "planner_open_memory_dialog",
-            "planner_confirm_delete_memory",
-            "planner_set_theme",
-            "planner_export_video",
+            "yearbook_photo_bridge_init",
+            "yearbook_open_photo_picker",
+            "yearbook_delete_photo",
+            "yearbook_open_goal_dialog",
+            "yearbook_open_edit_goal_dialog",
+            "yearbook_confirm_delete_goal",
+            "yearbook_open_settings",
+            "yearbook_open_memory_dialog",
+            "yearbook_confirm_delete_memory",
+            "yearbook_set_theme",
+            "yearbook_export_video",
         ]
         common: Link {
             c_sources: [

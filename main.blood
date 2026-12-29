@@ -1,21 +1,21 @@
-namespace planner2027
+namespace yearbook2027
 
 extern service Bridge {
     fn register_view(vm: u64) -> i32 = "blood_android_register_view"
-    fn init_photo_bridge(vm: u64) = "planner_photo_bridge_init"
+    fn init_photo_bridge(vm: u64) = "yearbook_photo_bridge_init"
 }
 
 extern service PhotoBridge {
-    fn open_picker(month: u32, day: u32) = "planner_open_photo_picker"
-    fn delete_photo(month: u32, day: u32) = "planner_delete_photo"
-    fn open_goal_dialog(prefill: [u8]) = "planner_open_goal_dialog"
-    fn open_edit_goal_dialog(id: u64, title: [u8]) = "planner_open_edit_goal_dialog"
-    fn confirm_delete_goal(id: u64, title: [u8]) = "planner_confirm_delete_goal"
-    fn open_settings(code: [u8], weekend: u32, week_start: u32) = "planner_open_settings"
-    fn open_memory_dialog(title: [u8], month: u32, day: u32, mood: u32, prefill: [u8]) = "planner_open_memory_dialog"
-    fn confirm_delete_memory(month: u32, day: u32, label: [u8]) = "planner_confirm_delete_memory"
-    fn set_theme(dark: u32) = "planner_set_theme"
-    fn export_video(month_filter: u32) = "planner_export_video"
+    fn open_picker(month: u32, day: u32) = "yearbook_open_photo_picker"
+    fn delete_photo(month: u32, day: u32) = "yearbook_delete_photo"
+    fn open_goal_dialog(prefill: [u8]) = "yearbook_open_goal_dialog"
+    fn open_edit_goal_dialog(id: u64, title: [u8]) = "yearbook_open_edit_goal_dialog"
+    fn confirm_delete_goal(id: u64, title: [u8]) = "yearbook_confirm_delete_goal"
+    fn open_settings(code: [u8], weekend: u32, week_start: u32) = "yearbook_open_settings"
+    fn open_memory_dialog(title: [u8], month: u32, day: u32, mood: u32, prefill: [u8]) = "yearbook_open_memory_dialog"
+    fn confirm_delete_memory(month: u32, day: u32, label: [u8]) = "yearbook_confirm_delete_memory"
+    fn set_theme(dark: u32) = "yearbook_set_theme"
+    fn export_video(month_filter: u32) = "yearbook_export_video"
 }
 
 @derive(Copy, Eq)
@@ -177,7 +177,7 @@ fn draw_progress_bar(mut v: ui.View<Msg>, key: str, done: u64, total: u64, fill_
     }
 }
 
-fn draw_tab_bar(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
+fn draw_tab_bar(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
     let tabs: [Tab; 4] = [.Month, .Holidays, .Goals, .Memories]
     let labels: [str; 4] = ["Month", "Holidays", "Goals", "Memories"]
     let bar = v.style(ui.Style {
@@ -205,7 +205,7 @@ fn draw_tab_bar(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
     }
 }
 
-fn draw_month_view(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
+fn draw_month_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
     let card = v.style(ui.Style {
         bg: .Some(p.surface)
         radius: 16.0
@@ -542,7 +542,7 @@ fn draw_month_view(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
     }
 }
 
-fn draw_holidays_view(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
+fn draw_holidays_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
     let card = v.style(ui.Style {
         bg: .Some(p.surface)
         radius: 16.0
@@ -615,7 +615,7 @@ fn draw_holidays_view(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
     }
 }
 
-fn draw_goals_view(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
+fn draw_goals_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
     let card = v.style(ui.Style {
         bg: .Some(p.surface)
         radius: 16.0
@@ -772,7 +772,7 @@ fn draw_goals_view(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
     }
 }
 
-fn draw_memories_view(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
+fn draw_memories_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
     let card = v.style(ui.Style {
         bg: .Some(p.surface)
         radius: 16.0
@@ -903,7 +903,7 @@ fn draw_memories_view(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
     }
 }
 
-pub fn draw(s: PlannerState, mut v: ui.View<Msg>) {
+pub fn draw(s: YearbookState, mut v: ui.View<Msg>) {
     let p = palette(s.dark)
     let root = v.style(ui.Style {
         bg: .Some(p.bg)
@@ -934,7 +934,7 @@ pub fn draw(s: PlannerState, mut v: ui.View<Msg>) {
         v.col("header_block", ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
             v.row("header", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
                 v.col("brand", ui.Box { gap: 1.0 }) { mut v =>
-                    v.text("app_title", "2027", title)
+                    v.text("app_title", "Yearbook 2027", title)
                     v.text("app_sub", "Day ${doy} of 365 · ${pct}%", eyebrow)
                 }
                 v.space()
@@ -955,7 +955,7 @@ pub fn draw(s: PlannerState, mut v: ui.View<Msg>) {
     }
 }
 
-pub fn on(mut s: PlannerState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+pub fn on(mut s: YearbookState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match msg {
         .SetTab(tab) => { s.tab = tab }
         .ToggleTheme => { s.dark = !s.dark; s.dirty = true }
@@ -1075,7 +1075,7 @@ pub fn on(mut s: PlannerState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmd
 // ── Android BloodView ABI & JNI exports ───────────────────────────────────────
 
 struct HostSlot {
-    state: PlannerState
+    state: YearbookState
     surface: ui.android.Surface<Msg>
     last_dark: u64 = 2u64
 }
@@ -1090,9 +1090,9 @@ pub fn jni_on_load(vm: u64, reserved: u64) -> i32 needs { Bridge } {
 @export("blood_android_open")
 pub fn android_open(snapshot: [u8]) -> u64 {
     let st = if snapshot.len() > 0u64 {
-        PlannerState.decode_snapshot(snapshot)
+        YearbookState.decode_snapshot(snapshot)
     } else {
-        PlannerState.new()
+        YearbookState.new()
     }
     let theme: ui.tokens.Theme = if st.dark { .Dark } else { .Light }
     let slot = HostSlot {
@@ -1355,6 +1355,6 @@ pub fn android_snapshot(handle: u64, mut out: [u8]) -> u64 {
 
 pub fn main() -> u8 {
     provide { ui.WindowHost } {
-        ui.run("2027 Planner", 412.0, 820.0, PlannerState.new(), draw, on)
+        ui.run("Yearbook 2027", 412.0, 820.0, YearbookState.new(), draw, on)
     }
 }

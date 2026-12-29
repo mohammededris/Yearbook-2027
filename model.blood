@@ -1,4 +1,4 @@
-namespace planner2027
+namespace yearbook2027
 
 pub const YEAR: u64 = 2027u64
 pub const EV_PHOTO_LOADED: i32 = 1001i32
@@ -168,7 +168,7 @@ pub struct PhotoMeta {
     pub image_id: ui.ImageId
 }
 
-pub struct PlannerState {
+pub struct YearbookState {
     pub tab: Tab = .Month
     pub sel_month: u64 = 1u64
     pub sel_day: u64 = 1u64
@@ -473,8 +473,8 @@ pub fn is_holiday(month: u64, day: u64) -> bool {
     holiday_on(month, day) is .Some(_)
 }
 
-pub fn PlannerState.new() -> PlannerState {
-    let s = PlannerState {}
+pub fn YearbookState.new() -> YearbookState {
+    let s = YearbookState {}
     s.add_goal("Stay consistent with workouts", .Health)
     s.add_goal("Read 12 books in 2027", .Personal)
     s.add_goal("Save an emergency fund", .Finance)
@@ -483,7 +483,7 @@ pub fn PlannerState.new() -> PlannerState {
     s
 }
 
-pub fn PlannerState.add_goal(mut s: PlannerState, title: str, cat: Category) {
+pub fn YearbookState.add_goal(mut s: YearbookState, title: str, cat: Category) {
     let clean = title.trim()
     if clean.is_empty() { return }
     let id = s.next_goal_id
@@ -492,7 +492,7 @@ pub fn PlannerState.add_goal(mut s: PlannerState, title: str, cat: Category) {
     s.dirty = true
 }
 
-pub fn PlannerState.toggle_goal(mut s: PlannerState, id: u64) {
+pub fn YearbookState.toggle_goal(mut s: YearbookState, id: u64) {
     let i: u64 = 0u64
     while i < s.goals.len() {
         if s.goals[i].id == id {
@@ -504,7 +504,7 @@ pub fn PlannerState.toggle_goal(mut s: PlannerState, id: u64) {
     }
 }
 
-pub fn PlannerState.update_goal(mut s: PlannerState, id: u64, title: str) {
+pub fn YearbookState.update_goal(mut s: YearbookState, id: u64, title: str) {
     let clean = title.trim()
     if clean.is_empty() { return }
     let i: u64 = 0u64
@@ -518,14 +518,14 @@ pub fn PlannerState.update_goal(mut s: PlannerState, id: u64, title: str) {
     }
 }
 
-pub fn PlannerState.goal_title_for(s: PlannerState, id: u64) -> str {
+pub fn YearbookState.goal_title_for(s: YearbookState, id: u64) -> str {
     for g in s.goals {
         if g.id == id { return g.title.clone() }
     }
     ""
 }
 
-pub fn PlannerState.delete_goal(mut s: PlannerState, id: u64) {
+pub fn YearbookState.delete_goal(mut s: YearbookState, id: u64) {
     let next: Vec<Goal> = []
     for g in s.goals {
         if g.id != id { next.push(g.clone()) }
@@ -534,7 +534,7 @@ pub fn PlannerState.delete_goal(mut s: PlannerState, id: u64) {
     s.dirty = true
 }
 
-pub fn PlannerState.goals_done_count(s: PlannerState) -> u64 {
+pub fn YearbookState.goals_done_count(s: YearbookState) -> u64 {
     let n: u64 = 0u64
     for g in s.goals {
         if g.done { n += 1u64 }
@@ -542,7 +542,7 @@ pub fn PlannerState.goals_done_count(s: PlannerState) -> u64 {
     n
 }
 
-pub fn PlannerState.add_ick(mut s: PlannerState, title: str) {
+pub fn YearbookState.add_ick(mut s: YearbookState, title: str) {
     let clean = title.trim()
     if clean.is_empty() { return }
     let id = s.next_ick_id
@@ -551,7 +551,7 @@ pub fn PlannerState.add_ick(mut s: PlannerState, title: str) {
     s.dirty = true
 }
 
-pub fn PlannerState.toggle_ick(mut s: PlannerState, id: u64) {
+pub fn YearbookState.toggle_ick(mut s: YearbookState, id: u64) {
     let i: u64 = 0u64
     while i < s.icks.len() {
         if s.icks[i].id == id {
@@ -563,7 +563,7 @@ pub fn PlannerState.toggle_ick(mut s: PlannerState, id: u64) {
     }
 }
 
-pub fn PlannerState.update_ick(mut s: PlannerState, id: u64, title: str) {
+pub fn YearbookState.update_ick(mut s: YearbookState, id: u64, title: str) {
     let clean = title.trim()
     if clean.is_empty() { return }
     let i: u64 = 0u64
@@ -577,14 +577,14 @@ pub fn PlannerState.update_ick(mut s: PlannerState, id: u64, title: str) {
     }
 }
 
-pub fn PlannerState.ick_title_for(s: PlannerState, id: u64) -> str {
+pub fn YearbookState.ick_title_for(s: YearbookState, id: u64) -> str {
     for g in s.icks {
         if g.id == id { return g.title.clone() }
     }
     ""
 }
 
-pub fn PlannerState.delete_ick(mut s: PlannerState, id: u64) {
+pub fn YearbookState.delete_ick(mut s: YearbookState, id: u64) {
     let next: Vec<Goal> = []
     for g in s.icks {
         if g.id != id { next.push(g.clone()) }
@@ -593,7 +593,7 @@ pub fn PlannerState.delete_ick(mut s: PlannerState, id: u64) {
     s.dirty = true
 }
 
-pub fn PlannerState.icks_done_count(s: PlannerState) -> u64 {
+pub fn YearbookState.icks_done_count(s: YearbookState) -> u64 {
     let n: u64 = 0u64
     for g in s.icks {
         if g.done { n += 1u64 }
@@ -601,7 +601,7 @@ pub fn PlannerState.icks_done_count(s: PlannerState) -> u64 {
     n
 }
 
-pub fn PlannerState.save_memory(mut s: PlannerState, month: u64, day: u64, text: str, mood: u64) {
+pub fn YearbookState.save_memory(mut s: YearbookState, month: u64, day: u64, text: str, mood: u64) {
     let clean = text.trim()
     if clean.is_empty() { return }
     let i: u64 = 0u64
@@ -618,14 +618,14 @@ pub fn PlannerState.save_memory(mut s: PlannerState, month: u64, day: u64, text:
     s.dirty = true
 }
 
-pub fn PlannerState.memory_mood_for(s: PlannerState, month: u64, day: u64) -> u64 {
+pub fn YearbookState.memory_mood_for(s: YearbookState, month: u64, day: u64) -> u64 {
     for m in s.memories {
         if m.month == month && m.day == day { return m.mood }
     }
     4u64
 }
 
-pub fn PlannerState.delete_memory(mut s: PlannerState, month: u64, day: u64) {
+pub fn YearbookState.delete_memory(mut s: YearbookState, month: u64, day: u64) {
     let next: Vec<Memory> = []
     for m in s.memories {
         if !(m.month == month && m.day == day) {
@@ -636,12 +636,12 @@ pub fn PlannerState.delete_memory(mut s: PlannerState, month: u64, day: u64) {
     s.dirty = true
 }
 
-pub fn PlannerState.can_log_day(s: PlannerState, month: u64, day: u64) -> bool {
+pub fn YearbookState.can_log_day(s: YearbookState, month: u64, day: u64) -> bool {
     if s.test_unlock { return true }
     s.today_year == YEAR && s.today_month == month && s.today_day == day
 }
 
-pub fn PlannerState.day_lock_message(s: PlannerState, month: u64, day: u64) -> str {
+pub fn YearbookState.day_lock_message(s: YearbookState, month: u64, day: u64) -> str {
     if s.test_unlock {
         return "Unlocked (testing mode)"
     }
@@ -662,21 +662,21 @@ pub fn PlannerState.day_lock_message(s: PlannerState, month: u64, day: u64) -> s
     "Available on ${month_short(month)} ${day}, 2027"
 }
 
-pub fn PlannerState.has_memory(s: PlannerState, month: u64, day: u64) -> bool {
+pub fn YearbookState.has_memory(s: YearbookState, month: u64, day: u64) -> bool {
     for m in s.memories {
         if m.month == month && m.day == day { return true }
     }
     false
 }
 
-pub fn PlannerState.memory_text_for(s: PlannerState, month: u64, day: u64) -> str {
+pub fn YearbookState.memory_text_for(s: YearbookState, month: u64, day: u64) -> str {
     for m in s.memories {
         if m.month == month && m.day == day { return m.text.clone() }
     }
     ""
 }
 
-pub fn PlannerState.photo_for(s: PlannerState, month: u64, day: u64) -> Option<PhotoMeta> {
+pub fn YearbookState.photo_for(s: YearbookState, month: u64, day: u64) -> Option<PhotoMeta> {
     for p in s.photos {
         if p.month == month && p.day == day {
             return .Some(p.clone())
@@ -685,11 +685,11 @@ pub fn PlannerState.photo_for(s: PlannerState, month: u64, day: u64) -> Option<P
     .None
 }
 
-pub fn PlannerState.has_photo(s: PlannerState, month: u64, day: u64) -> bool {
+pub fn YearbookState.has_photo(s: YearbookState, month: u64, day: u64) -> bool {
     s.photo_for(month, day) is .Some(_)
 }
 
-pub fn PlannerState.set_photo(mut s: PlannerState, month: u64, day: u64, w: u64, h: u64, image_id: ui.ImageId) -> Option<ui.ImageId> {
+pub fn YearbookState.set_photo(mut s: YearbookState, month: u64, day: u64, w: u64, h: u64, image_id: ui.ImageId) -> Option<ui.ImageId> {
     let i: u64 = 0u64
     while i < s.photos.len() {
         if s.photos[i].month == month && s.photos[i].day == day {
@@ -705,7 +705,7 @@ pub fn PlannerState.set_photo(mut s: PlannerState, month: u64, day: u64, w: u64,
     .None
 }
 
-pub fn PlannerState.remove_photo(mut s: PlannerState, month: u64, day: u64) -> Option<ui.ImageId> {
+pub fn YearbookState.remove_photo(mut s: YearbookState, month: u64, day: u64) -> Option<ui.ImageId> {
     let removed: Option<ui.ImageId> = .None
     let next: Vec<PhotoMeta> = []
     for p in s.photos {
@@ -719,7 +719,7 @@ pub fn PlannerState.remove_photo(mut s: PlannerState, month: u64, day: u64) -> O
     removed
 }
 
-pub fn PlannerState.step_month(mut s: PlannerState, delta: i64) {
+pub fn YearbookState.step_month(mut s: YearbookState, delta: i64) {
     let cur = s.sel_month.to_i64() + delta
     let clamped = if cur < 1i64 { 1i64 } else if cur > 12i64 { 12i64 } else { cur }
     s.sel_month = clamped.to_u64()
@@ -728,7 +728,7 @@ pub fn PlannerState.step_month(mut s: PlannerState, delta: i64) {
     s.dirty = true
 }
 
-pub fn PlannerState.select_day(mut s: PlannerState, month: u64, day: u64) {
+pub fn YearbookState.select_day(mut s: YearbookState, month: u64, day: u64) {
     let m = if month < 1u64 { 1u64 } else if month > 12u64 { 12u64 } else { month }
     let max_d = days_in_month(m)
     let d = if day < 1u64 { 1u64 } else if day > max_d { max_d } else { day }
@@ -737,7 +737,7 @@ pub fn PlannerState.select_day(mut s: PlannerState, month: u64, day: u64) {
     s.dirty = true
 }
 
-pub fn PlannerState.select_month(mut s: PlannerState, month: u64) {
+pub fn YearbookState.select_month(mut s: YearbookState, month: u64) {
     let m = if month < 1u64 { 1u64 } else if month > 12u64 { 12u64 } else { month }
     s.sel_month = m
     let max_d = days_in_month(m)
@@ -746,7 +746,7 @@ pub fn PlannerState.select_month(mut s: PlannerState, month: u64) {
     s.dirty = true
 }
 
-pub fn PlannerState.step_day(mut s: PlannerState, delta: i64) {
+pub fn YearbookState.step_day(mut s: YearbookState, delta: i64) {
     let doy = day_of_year(s.sel_month, s.sel_day).to_i64() + delta
     let clamped = if doy < 1i64 { 1i64 } else if doy > 365i64 { 365i64 } else { doy }
     let rem = clamped.to_u64()
@@ -767,11 +767,11 @@ pub fn PlannerState.step_day(mut s: PlannerState, delta: i64) {
     s.dirty = true
 }
 
-pub fn PlannerState.is_today(s: PlannerState, month: u64, day: u64) -> bool {
+pub fn YearbookState.is_today(s: YearbookState, month: u64, day: u64) -> bool {
     s.today_year == YEAR && s.today_month == month && s.today_day == day
 }
 
-pub fn PlannerState.is_at_today(s: PlannerState) -> bool {
+pub fn YearbookState.is_at_today(s: YearbookState) -> bool {
     if s.today_year == YEAR {
         return s.sel_month == s.today_month && s.sel_day == s.today_day
     }
@@ -781,7 +781,7 @@ pub fn PlannerState.is_at_today(s: PlannerState) -> bool {
     s.sel_month == 1u64 && s.sel_day == 1u64
 }
 
-pub fn PlannerState.jump_today(mut s: PlannerState) {
+pub fn YearbookState.jump_today(mut s: YearbookState) {
     if s.today_year == YEAR {
         s.select_day(s.today_month, s.today_day)
     } else if s.today_year > YEAR {
@@ -793,7 +793,7 @@ pub fn PlannerState.jump_today(mut s: PlannerState) {
     s.tab = .Month
 }
 
-pub fn PlannerState.month_has_holiday(s: PlannerState, month: u64) -> bool {
+pub fn YearbookState.month_has_holiday(s: YearbookState, month: u64) -> bool {
     let list = s.active_holidays()
     for h in list {
         if h.month == month { return true }
@@ -801,21 +801,21 @@ pub fn PlannerState.month_has_holiday(s: PlannerState, month: u64) -> bool {
     false
 }
 
-pub fn PlannerState.month_has_photo(s: PlannerState, month: u64) -> bool {
+pub fn YearbookState.month_has_photo(s: YearbookState, month: u64) -> bool {
     for p in s.photos {
         if p.month == month { return true }
     }
     false
 }
 
-pub fn PlannerState.month_has_memory(s: PlannerState, month: u64) -> bool {
+pub fn YearbookState.month_has_memory(s: YearbookState, month: u64) -> bool {
     for m in s.memories {
         if m.month == month { return true }
     }
     false
 }
 
-pub fn PlannerState.clear_photos(mut s: PlannerState) -> Vec<ui.ImageId> {
+pub fn YearbookState.clear_photos(mut s: YearbookState) -> Vec<ui.ImageId> {
     let old_ids: Vec<ui.ImageId> = []
     for p in s.photos {
         old_ids.push(p.image_id)
@@ -840,7 +840,7 @@ pub fn weekend_from_idx(idx: u64) -> WeekendMode {
     }
 }
 
-pub fn PlannerState.active_holidays(s: PlannerState) -> Vec<Holiday> {
+pub fn YearbookState.active_holidays(s: YearbookState) -> Vec<Holiday> {
     if s.has_loaded_holidays {
         return s.loaded_holidays.clone()
     }
@@ -857,7 +857,7 @@ pub fn PlannerState.active_holidays(s: PlannerState) -> Vec<Holiday> {
     }
 }
 
-pub fn PlannerState.active_holiday_on(s: PlannerState, month: u64, day: u64) -> Option<Holiday> {
+pub fn YearbookState.active_holiday_on(s: YearbookState, month: u64, day: u64) -> Option<Holiday> {
     let list = s.active_holidays()
     for h in list {
         if h.month == month && h.day == day {
@@ -867,11 +867,11 @@ pub fn PlannerState.active_holiday_on(s: PlannerState, month: u64, day: u64) -> 
     .None
 }
 
-pub fn PlannerState.is_active_holiday(s: PlannerState, month: u64, day: u64) -> bool {
+pub fn YearbookState.is_active_holiday(s: YearbookState, month: u64, day: u64) -> bool {
     s.active_holiday_on(month, day) is .Some(_)
 }
 
-pub fn PlannerState.apply_settings_payload(mut s: PlannerState, text: str) {
+pub fn YearbookState.apply_settings_payload(mut s: YearbookState, text: str) {
     let parts = text.split("|")
     if parts.len() < 4u64 { return }
     let code = parts[0u64].clone()
@@ -890,7 +890,7 @@ pub fn PlannerState.apply_settings_payload(mut s: PlannerState, text: str) {
     s.dirty = true
 }
 
-pub fn PlannerState.apply_holidays_payload(mut s: PlannerState, text: str) {
+pub fn YearbookState.apply_holidays_payload(mut s: YearbookState, text: str) {
     let lines = text.lines()
     if lines.len() == 0u64 { return }
     let code = lines[0u64].trim().clone()
@@ -917,7 +917,7 @@ pub fn PlannerState.apply_holidays_payload(mut s: PlannerState, text: str) {
     }
 }
 
-pub fn PlannerState.encode_snapshot(s: PlannerState) -> Vec<u8> {
+pub fn YearbookState.encode_snapshot(s: YearbookState) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
     out.push_str("P27V4|")
     out.push_u64(s.sel_month)
@@ -968,10 +968,10 @@ pub fn PlannerState.encode_snapshot(s: PlannerState) -> Vec<u8> {
     std.bytes.Bytes.into_vec(move out)
 }
 
-pub fn PlannerState.decode_snapshot(bytes: [u8]) -> PlannerState {
-    let text = std.text.from_utf8_slice(bytes) catch { _ => return PlannerState.new() }
-    if !text.starts_with("P27V4|") && !text.starts_with("P27V3|") && !text.starts_with("P27V2|") { return PlannerState.new() }
-    let s = PlannerState {}
+pub fn YearbookState.decode_snapshot(bytes: [u8]) -> YearbookState {
+    let text = std.text.from_utf8_slice(bytes) catch { _ => return YearbookState.new() }
+    if !text.starts_with("P27V4|") && !text.starts_with("P27V3|") && !text.starts_with("P27V2|") { return YearbookState.new() }
+    let s = YearbookState {}
     let lines = text.lines()
     for line in lines {
         if line.starts_with("P27V4|") || line.starts_with("P27V3|") || line.starts_with("P27V2|") {
@@ -1042,7 +1042,7 @@ test "Egyptian 2027 holidays include key dates" {
 }
 
 test "snapshot round-trips year goals and memories" {
-    let s = PlannerState.new()
+    let s = YearbookState.new()
     s.select_day(5u64, 3u64)
     s.add_goal("Ship my 2027 side project", .Work)
     s.toggle_goal(1u64)
@@ -1050,7 +1050,7 @@ test "snapshot round-trips year goals and memories" {
     s.toggle_ick(1u64)
     s.save_memory(5u64, 3u64, "Sunny morning by the Nile", 5u64)
     let raw = s.encode_snapshot()
-    let restored = PlannerState.decode_snapshot(raw.view_of())
+    let restored = YearbookState.decode_snapshot(raw.view_of())
     assert restored.sel_month == 5u64
     assert restored.sel_day == 3u64
     assert restored.goals.len() == 5u64
@@ -1062,7 +1062,7 @@ test "snapshot round-trips year goals and memories" {
 }
 
 test "calendar navigation step_day, select_month, and jump_today" {
-    let s = PlannerState.new()
+    let s = YearbookState.new()
     s.select_day(1u64, 31u64)
     s.step_day(1i64)
     assert s.sel_month == 2u64 && s.sel_day == 1u64
