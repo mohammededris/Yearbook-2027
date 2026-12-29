@@ -29,6 +29,12 @@
   <img src="assets/preview.png" alt="Yearbook 2027 four-tab overview" width="100%" />
 </p>
 
+## Screenshots
+
+| Month (Light) | Month (Dark) | Holidays | Goals & Icks | Memories |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="assets/screen_month.png" alt="Month tab (Light)" width="170" /> | <img src="assets/screen_dark.png" alt="Month tab (Dark)" width="170" /> | <img src="assets/screen_holidays.png" alt="Holidays tab" width="170" /> | <img src="assets/screen_goals.png" alt="Goals tab" width="170" /> | <img src="assets/screen_memories.png" alt="Memories tab" width="170" /> |
+
 ---
 
 ## Countries & Holidays
