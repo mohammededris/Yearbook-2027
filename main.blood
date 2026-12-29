@@ -15,6 +15,7 @@ extern service PhotoBridge {
     fn open_memory_dialog(title: [u8], month: u32, day: u32, mood: u32, prefill: [u8]) = "planner_open_memory_dialog"
     fn confirm_delete_memory(month: u32, day: u32, label: [u8]) = "planner_confirm_delete_memory"
     fn set_theme(dark: u32) = "planner_set_theme"
+    fn export_video(month_filter: u32) = "planner_export_video"
 }
 
 @derive(Copy, Eq)
@@ -50,6 +51,8 @@ pub enum Msg {
     QuickSaveMemory(u64)
     PickPhoto
     RemovePhoto
+    ExportYearVideo
+    ExportMonthVideo
     OpenAddGoal
     Noop
 }
@@ -834,24 +837,33 @@ fn draw_memories_view(s: PlannerState, mut v: ui.View<Msg>, p: Palette) {
     v.col("mem_wrap", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
         v.col("mem_photo_card", ui.Box { w: .Fill, gap: 9.0, style: card }) { mut v =>
             v.row("mp_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                v.text("mp_title", "Daily Photo · ${month_short(s.sel_month)} ${s.sel_day}", title_st)
+                v.text("mp_title", "Daily Selfie · ${month_short(s.sel_month)} ${s.sel_day}", title_st)
                 v.space()
-                v.text("mp_cnt", "${s.photos.len()} saved", muted)
+                v.text("mp_cnt", "${s.photos.len()} / 365", muted)
+            }
+            if s.test_unlock {
+                v.text("mp_test_badge", "Testing mode: same-day lock unlocked", photo_pill)
             }
             if s.photo_for(s.sel_month, s.sel_day) is .Some(ph) {
                 v.image("day_photo", ui.Size { w: ph.w.to_f32(), h: ph.h.to_f32() }, ph.image_id)
             } else {
-                v.text("mp_empty", "Capture one photo for this day — from camera or gallery.", muted)
+                v.text("mp_empty", "Take one selfie a day for your 2027 timelapse video.", muted)
             }
             if can_log_cur {
                 v.row("mp_btns", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                    v.button_box("pick_ph", if has_cur_photo { "Replace photo" } else { "+ Pick daily photo" }, .Fill, .Hug, primary_btn, .PickPhoto)
+                    v.button_box("pick_ph", if has_cur_photo { "Replace selfie" } else { "+ Take daily selfie" }, .Fill, .Hug, primary_btn, .PickPhoto)
                     if has_cur_photo {
                         v.button_box("rm_ph", "Remove", .Hug, .Hug, btn_st, .RemovePhoto)
                     }
                 }
             } else {
                 v.text("mp_lock", s.day_lock_message(s.sel_month, s.sel_day), lock_st)
+            }
+            if s.photos.len() > 0u64 {
+                v.row("vid_btns", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.button_box("exp_yr_vid", "Export 2027 Video", .Fill, .Hug, btn_st, .ExportYearVideo)
+                    v.button_box("exp_mo_vid", "${month_short(s.sel_month)} Reel", .Hug, .Hug, btn_st, .ExportMonthVideo)
+                }
             }
         }
 
@@ -1048,6 +1060,8 @@ pub fn on(mut s: PlannerState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmd
         .RemovePhoto => {
             if s.can_log_day(s.sel_month, s.sel_day) { s.pending_remove = true }
         }
+        .ExportYearVideo => { s.pending_export_video = 0i32 }
+        .ExportMonthVideo => { s.pending_export_video = s.sel_month.to_i32() }
         .OpenAddGoal => {
             s.active_dialog_is_ick = false
             s.pending_add_goal_prefill = ""
@@ -1220,6 +1234,19 @@ pub fn android_event(
                 slot.surface.inner.window.invalidate()
             }
         }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_TEST_UNLOCK {
+        if text.len() >= 1u64 {
+            slot.state.test_unlock = text[0u64] != 0u8
+            slot.surface.inner.window.invalidate()
+        }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_CLEAR_PHOTOS {
+        let old_ids = slot.state.clear_photos()
+        for old_id in old_ids {
+            if !old_id.is_none() {
+                let _ = ui.WindowHost.release_image(handle, old_id.raw.to_u64())
+            }
+        }
+        slot.surface.inner.window.invalidate()
     } else {
         let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
         ui.android.route_with(mut slot.surface.inner.window, mut slot.state, ev, draw, on)
@@ -1285,6 +1312,11 @@ pub fn android_event(
             }
             PhotoBridge.delete_photo(slot.state.sel_month.to_u32(), slot.state.sel_day.to_u32())
             slot.surface.inner.window.invalidate()
+        }
+        if slot.state.pending_export_video >= 0i32 {
+            let mf = slot.state.pending_export_video
+            slot.state.pending_export_video = -1i32
+            PhotoBridge.export_video(mf.to_u32())
         }
         if kind == ui.engine.EV_TICK {
             slot.surface.frame_with(slot.state, handle, draw)

@@ -15,6 +15,7 @@ static jmethodID g_open_settings_mid = NULL;
 static jmethodID g_open_memory_dialog_mid = NULL;
 static jmethodID g_confirm_delete_memory_mid = NULL;
 static jmethodID g_set_theme_mid = NULL;
+static jmethodID g_export_video_mid = NULL;
 
 static jstring planner_new_jstring(JNIEnv *env, const uint8_t *utf8, uint64_t len) {
     if (!utf8 || len == 0) return (*env)->NewStringUTF(env, "");
@@ -48,6 +49,7 @@ void planner_photo_bridge_init(JavaVM *vm) {
     g_open_memory_dialog_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openMemoryDialog", "(Ljava/lang/String;IIILjava/lang/String;)V");
     g_confirm_delete_memory_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "confirmDeleteMemory", "(IILjava/lang/String;)V");
     g_set_theme_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "setThemeDark", "(Z)V");
+    g_export_video_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openVideoExportDialog", "(I)V");
 }
 
 static JNIEnv *planner_attach_env(int *did_attach) {
@@ -173,6 +175,17 @@ void planner_set_theme(uint32_t dark) {
     JNIEnv *env = planner_attach_env(&did_attach);
     if (!env) return;
     (*env)->CallStaticVoidMethod(env, g_activity_cls, g_set_theme_mid, (jboolean)(dark ? JNI_TRUE : JNI_FALSE));
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (did_attach) (*g_photo_vm)->DetachCurrentThread(g_photo_vm);
+}
+
+__attribute__((visibility("default")))
+void planner_export_video(uint32_t month_filter) {
+    if (!g_activity_cls || !g_export_video_mid) return;
+    int did_attach = 0;
+    JNIEnv *env = planner_attach_env(&did_attach);
+    if (!env) return;
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_export_video_mid, (jint)month_filter);
     if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
     if (did_attach) (*g_photo_vm)->DetachCurrentThread(g_photo_vm);
 }

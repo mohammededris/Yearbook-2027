@@ -29,6 +29,7 @@ Package {
             "planner_open_memory_dialog",
             "planner_confirm_delete_memory",
             "planner_set_theme",
+            "planner_export_video",
         ]
         common: Link {
             c_sources: [

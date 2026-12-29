@@ -2,24 +2,45 @@ package com.edris.planner2027;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.media.ExifInterface;
+import android.media.MediaCodec;
+import android.media.MediaCodecInfo;
+import android.media.MediaFormat;
+import android.media.MediaMuxer;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.provider.MediaStore;
 import android.text.InputType;
+import android.view.Surface;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.bloodlang.ui.BloodView;
 import org.json.JSONArray;
@@ -42,6 +63,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends Activity {
     private static final int REQ_PICK_PHOTO = 4201;
@@ -55,6 +77,17 @@ public class MainActivity extends Activity {
     private static final int EV_SAVE_MEMORY = 1007;
     private static final int EV_DELETE_MEMORY = 1008;
     private static final int EV_TODAY = 1009;
+    private static final int EV_TEST_UNLOCK = 1010;
+    private static final int EV_CLEAR_PHOTOS = 1011;
+
+    private static final String[] MONTH_NAMES = {
+        "", "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+    };
+    private static final String[] MONTH_SHORT = {
+        "", "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+        "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"
+    };
 
     private static final Set<String> FRI_SAT_COUNTRIES = new HashSet<>(Arrays.asList(
         "EG", "SA", "QA", "KW", "BH", "OM", "JO", "IQ", "DZ", "LY", "SD", "YE", "SY", "PS", "MR", "AF", "BD"
@@ -64,9 +97,11 @@ public class MainActivity extends Activity {
     ));
     private static final int MAX_W = 240;
     private static final int MAX_H = 180;
+    private static final int FULL_MAX = 1080;
 
     private static WeakReference<MainActivity> sInstance = new WeakReference<>(null);
     private static volatile boolean sDarkMode = false;
+    private static final AtomicBoolean sSeedingSelfies = new AtomicBoolean(false);
     private BloodView mView;
 
     private static int dialogTheme() {
@@ -80,6 +115,7 @@ public class MainActivity extends Activity {
     }
     private int mPendingMonth = 1;
     private int mPendingDay = 1;
+    private Uri mPendingCameraUri = null;
 
     static {
         System.loadLibrary("app");
@@ -102,9 +138,9 @@ public class MainActivity extends Activity {
         mView.setDarkStatusBarIcons(true);
         setContentView(mView);
 
-        // Reload any saved daily photos asynchronously after first attach.
+        // Reload any saved daily selfies asynchronously after first attach.
         new Thread(this::loadAllSavedPhotos, "planner-photos").start();
-        // Reload persisted region settings if previously chosen.
+        // Reload persisted region settings and test-unlock toggle if previously chosen.
         new Thread(this::loadSavedSettings, "planner-settings").start();
         // Send today's real local date so Blood enforces same-day photo/memory logging.
         new Thread(this::postTodayDateDelayed, "planner-today").start();
@@ -167,6 +203,8 @@ public class MainActivity extends Activity {
         } catch (InterruptedException ignored) {
         }
         android.content.SharedPreferences sp = getSharedPreferences("planner2027", MODE_PRIVATE);
+        boolean testUnlock = sp.getBoolean("testUnlock", false);
+        postTestUnlock(testUnlock);
         if (!sp.contains("country")) return;
         String code = sp.getString("country", "EG");
         int wk = sp.getInt("weekend", 0);
@@ -174,6 +212,11 @@ public class MainActivity extends Activity {
         String name = new Locale("", code).getDisplayCountry(Locale.ENGLISH);
         postSettings(code, name, wk, ws);
         fetchOrLoadHolidays(code);
+    }
+
+    private void postTestUnlock(boolean unlock) {
+        if (mView == null) return;
+        mView.postEvent(EV_TEST_UNLOCK, new byte[] { (byte) (unlock ? 1 : 0) });
     }
 
     private void postSettings(String code, String name, int wk, int ws) {
@@ -316,6 +359,53 @@ public class MainActivity extends Activity {
             weekStartSpinner.setSelection(Math.max(0, Math.min(1, currentWeekStart)));
             container.addView(weekStartSpinner);
 
+            // Testing / Demo Lab section
+            View divider = new View(dctx);
+            divider.setBackgroundColor(sDarkMode ? Color.parseColor("#30363D") : Color.parseColor("#DAE0E8"));
+            LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(density)));
+            divLp.setMargins(0, Math.round(16 * density), 0, Math.round(12 * density));
+            container.addView(divider, divLp);
+
+            TextView labLabel = new TextView(dctx);
+            labLabel.setText("Testing Lab (for trying features in 2026)");
+            labLabel.setTypeface(Typeface.DEFAULT_BOLD);
+            labLabel.setPadding(0, 0, 0, Math.round(6 * density));
+            container.addView(labLabel);
+
+            android.content.SharedPreferences sp = act.getSharedPreferences("planner2027", MODE_PRIVATE);
+            CheckBox unlockBox = new CheckBox(dctx);
+            unlockBox.setText("Unlock same-day lock (testing)");
+            unlockBox.setChecked(sp.getBoolean("testUnlock", false));
+            container.addView(unlockBox);
+
+            Button seedSelfiesBtn = new Button(dctx);
+            seedSelfiesBtn.setText("Seed 12 demo selfies (Jan–Dec)");
+            seedSelfiesBtn.setAllCaps(false);
+            seedSelfiesBtn.setOnClickListener(v -> {
+                if (!sSeedingSelfies.compareAndSet(false, true)) {
+                    Toast.makeText(act, "Already seeding demo selfies...", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                Toast.makeText(act, "Generating 12 demo selfies...", Toast.LENGTH_SHORT).show();
+                new Thread(act::seedDemoSelfies, "planner-seed-selfies").start();
+            });
+            container.addView(seedSelfiesBtn);
+
+            Button clearBtn = new Button(dctx);
+            clearBtn.setText("Clear all saved selfies");
+            clearBtn.setAllCaps(false);
+            clearBtn.setOnClickListener(v -> new AlertDialog.Builder(dctx)
+                .setTitle("Clear all selfies?")
+                .setMessage("This deletes all saved daily selfies on this device.")
+                .setPositiveButton("Clear", (dd, ww) -> new Thread(act::clearAllPhotos, "planner-clear").start())
+                .setNegativeButton("Cancel", null)
+                .show());
+            container.addView(clearBtn);
+
+            ScrollView scroll = new ScrollView(dctx);
+            scroll.addView(container);
+
             final boolean[] userInitDone = new boolean[] { false };
             countrySpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
                 @Override
@@ -334,19 +424,22 @@ public class MainActivity extends Activity {
 
             new AlertDialog.Builder(dctx)
                 .setTitle("Settings")
-                .setView(container)
+                .setView(scroll)
                 .setPositiveButton("Apply", (d, which) -> {
                     int idx = countrySpinner.getSelectedItemPosition();
                     String code = countries.get(idx)[0];
                     String name = countries.get(idx)[1];
                     int wk = weekendSpinner.getSelectedItemPosition();
                     int ws = weekStartSpinner.getSelectedItemPosition();
+                    boolean unlock = unlockBox.isChecked();
                     act.getSharedPreferences("planner2027", MODE_PRIVATE).edit()
                         .putString("country", code)
                         .putInt("weekend", wk)
                         .putInt("weekStart", ws)
+                        .putBoolean("testUnlock", unlock)
                         .apply();
                     act.postSettings(code, name, wk, ws);
+                    act.postTestUnlock(unlock);
                     act.fetchOrLoadHolidays(code);
                 })
                 .setNegativeButton("Cancel", null)
@@ -464,19 +557,14 @@ public class MainActivity extends Activity {
             act.mPendingMonth = month;
             act.mPendingDay = day;
             CharSequence[] options = new CharSequence[] {
-                "Take photo now",
+                "Take selfie (front camera)",
                 "Choose from gallery"
             };
             new AlertDialog.Builder(dialogCtx(act))
-                .setTitle("Daily photo")
+                .setTitle("Daily selfie · " + MONTH_SHORT[Math.max(1, Math.min(12, month))] + " " + day)
                 .setItems(options, (dialog, which) -> {
                     if (which == 0) {
-                        Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-                        try {
-                            act.startActivityForResult(cam, REQ_TAKE_PHOTO);
-                        } catch (Throwable ignored) {
-                            act.launchGallery();
-                        }
+                        act.launchFrontCamera();
                     } else {
                         act.launchGallery();
                     }
@@ -484,6 +572,40 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Cancel", null)
                 .show();
         });
+    }
+
+    private void launchFrontCamera() {
+        Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        cam.putExtra("android.intent.extras.CAMERA_FACING", 1);
+        cam.putExtra("android.intent.extras.LENS_FACING_FRONT", 1);
+        cam.putExtra("android.intent.extra.USE_FRONT_CAMERA", true);
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Images.Media.DISPLAY_NAME, "p2027_pending_" + System.currentTimeMillis() + ".jpg");
+                cv.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Planner2027");
+                mPendingCameraUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                if (mPendingCameraUri != null) {
+                    cam.putExtra(MediaStore.EXTRA_OUTPUT, mPendingCameraUri);
+                    cam.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                }
+            }
+            startActivityForResult(cam, REQ_TAKE_PHOTO);
+        } catch (Throwable ignored) {
+            cleanupPendingCameraUri();
+            launchGallery();
+        }
+    }
+
+    private void cleanupPendingCameraUri() {
+        if (mPendingCameraUri != null) {
+            try {
+                getContentResolver().delete(mPendingCameraUri, null, null);
+            } catch (Throwable ignored) {
+            }
+            mPendingCameraUri = null;
+        }
     }
 
     private void launchGallery() {
@@ -496,10 +618,17 @@ public class MainActivity extends Activity {
     public static void deletePhoto(int month, int day) {
         MainActivity act = sInstance.get();
         if (act == null) return;
-        File f = act.photoFile(month, day);
-        if (f.exists()) {
-            //noinspection ResultOfMethodCallIgnored
-            f.delete();
+        File full = act.selfieFullFile(month, day);
+        File thumb = act.selfieThumbFile(month, day);
+        File legacy = act.photoFile(month, day);
+        if (full.exists()) { //noinspection ResultOfMethodCallIgnored
+            full.delete();
+        }
+        if (thumb.exists()) { //noinspection ResultOfMethodCallIgnored
+            thumb.delete();
+        }
+        if (legacy.exists()) { //noinspection ResultOfMethodCallIgnored
+            legacy.delete();
         }
     }
 
@@ -628,55 +757,182 @@ public class MainActivity extends Activity {
         return new File(photoDir(), name);
     }
 
+    private File selfieFullDir() {
+        File dir = new File(new File(getFilesDir(), "selfies"), "full");
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    private File selfieThumbDir() {
+        File dir = new File(new File(getFilesDir(), "selfies"), "thumb");
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    private File selfieFullFile(int month, int day) {
+        return new File(selfieFullDir(), String.format(Locale.US, "2027-%02d-%02d.jpg", month, day));
+    }
+
+    private File selfieThumbFile(int month, int day) {
+        return new File(selfieThumbDir(), String.format(Locale.US, "2027-%02d-%02d.jpg", month, day));
+    }
+
+    private List<File> listAllSelfieFullFiles(int monthFilter) {
+        List<File> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        File[] fulls = selfieFullDir().listFiles();
+        if (fulls != null) {
+            for (File f : fulls) {
+                if (matchesSelfieName(f.getName(), monthFilter)) {
+                    out.add(f);
+                    seen.add(f.getName());
+                }
+            }
+        }
+        File[] legacy = photoDir().listFiles();
+        if (legacy != null) {
+            for (File f : legacy) {
+                if (matchesSelfieName(f.getName(), monthFilter) && !seen.contains(f.getName())) {
+                    out.add(f);
+                }
+            }
+        }
+        Collections.sort(out, (a, b) -> a.getName().compareTo(b.getName()));
+        return out;
+    }
+
+    private static boolean matchesSelfieName(String name, int monthFilter) {
+        if (!name.startsWith("2027-") || !name.endsWith(".jpg") || name.length() != 14) return false;
+        if (monthFilter <= 0) return true;
+        try {
+            int m = Integer.parseInt(name.substring(5, 7));
+            return m == monthFilter;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null) return;
+        if (resultCode != RESULT_OK) {
+            if (requestCode == REQ_TAKE_PHOTO) cleanupPendingCameraUri();
+            return;
+        }
         final int month = mPendingMonth;
         final int day = mPendingDay;
-        if (requestCode == REQ_PICK_PHOTO) {
+        if (requestCode == REQ_PICK_PHOTO && data != null) {
             Uri uri = data.getData();
             if (uri == null) return;
             new Thread(() -> handlePickedUri(uri, month, day), "planner-photo-import").start();
         } else if (requestCode == REQ_TAKE_PHOTO) {
-            Bundle extras = data.getExtras();
-            if (extras == null) return;
-            Object obj = extras.get("data");
-            if (!(obj instanceof Bitmap)) return;
-            Bitmap bmp = (Bitmap) obj;
-            new Thread(() -> handleCapturedBitmap(bmp, month, day), "planner-photo-capture").start();
+            if (mPendingCameraUri != null) {
+                final Uri camUri = mPendingCameraUri;
+                mPendingCameraUri = null;
+                new Thread(() -> {
+                    handlePickedUri(camUri, month, day);
+                    try {
+                        getContentResolver().delete(camUri, null, null);
+                    } catch (Throwable ignored) {
+                    }
+                }, "planner-photo-capture").start();
+            } else if (data != null && data.getExtras() != null) {
+                Object obj = data.getExtras().get("data");
+                if (obj instanceof Bitmap) {
+                    Bitmap bmp = (Bitmap) obj;
+                    new Thread(() -> handleCapturedBitmap(bmp, month, day), "planner-photo-capture").start();
+                }
+            }
         }
+    }
+
+    private void saveSelfieDual(Bitmap raw, int month, int day) {
+        Bitmap full = scaleDown(raw, FULL_MAX, FULL_MAX);
+        Bitmap thumb = scaleDown(full, MAX_W, MAX_H);
+        try (FileOutputStream fos = new FileOutputStream(selfieFullFile(month, day))) {
+            full.compress(Bitmap.CompressFormat.JPEG, 86, fos);
+        } catch (Throwable ignored) {
+        }
+        try (FileOutputStream fos = new FileOutputStream(selfieThumbFile(month, day))) {
+            thumb.compress(Bitmap.CompressFormat.JPEG, 82, fos);
+        } catch (Throwable ignored) {
+        }
+        postBitmapToBlood(month, day, thumb);
+        if (thumb != full) thumb.recycle();
+        if (full != raw) full.recycle();
     }
 
     private void handleCapturedBitmap(Bitmap raw, int month, int day) {
         try {
-            Bitmap scaled = scaleDown(raw, MAX_W, MAX_H);
-            File out = photoFile(month, day);
-            try (FileOutputStream fos = new FileOutputStream(out)) {
-                scaled.compress(Bitmap.CompressFormat.JPEG, 82, fos);
-            }
-            postBitmapToBlood(month, day, scaled);
-            if (scaled != raw) scaled.recycle();
+            saveSelfieDual(raw, month, day);
         } catch (Throwable ignored) {
         }
     }
 
     private void handlePickedUri(Uri uri, int month, int day) {
-        try (InputStream is = getContentResolver().openInputStream(uri)) {
-            if (is == null) return;
-            Bitmap raw = BitmapFactory.decodeStream(is);
-            if (raw == null) return;
-            Bitmap scaled = scaleDown(raw, MAX_W, MAX_H);
-            if (scaled != raw) raw.recycle();
-
-            File out = photoFile(month, day);
-            try (FileOutputStream fos = new FileOutputStream(out)) {
-                scaled.compress(Bitmap.CompressFormat.JPEG, 82, fos);
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (InputStream is = getContentResolver().openInputStream(uri)) {
+                if (is == null) return;
+                BitmapFactory.decodeStream(is, null, bounds);
             }
-            postBitmapToBlood(month, day, scaled);
-            scaled.recycle();
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return;
+
+            int sample = 1;
+            int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
+            while (maxDim / sample > FULL_MAX * 2) {
+                sample *= 2;
+            }
+
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            Bitmap decoded;
+            try (InputStream is = getContentResolver().openInputStream(uri)) {
+                if (is == null) return;
+                decoded = BitmapFactory.decodeStream(is, null, opts);
+            }
+            if (decoded == null) return;
+
+            Bitmap oriented = applyExifOrientation(uri, decoded);
+            saveSelfieDual(oriented, month, day);
+            if (oriented != decoded) oriented.recycle();
+            decoded.recycle();
+        } catch (Throwable e) {
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    Toast.makeText(this, "Could not load photo: " + e.getMessage(), Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
+    }
+
+    private Bitmap applyExifOrientation(Uri uri, Bitmap src) {
+        int rotation = 0;
+        try (InputStream is = getContentResolver().openInputStream(uri)) {
+            if (is != null) {
+                ExifInterface exif = new ExifInterface(is);
+                int orientation = exif.getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+                switch (orientation) {
+                    case ExifInterface.ORIENTATION_ROTATE_90:  rotation = 90;  break;
+                    case ExifInterface.ORIENTATION_ROTATE_180: rotation = 180; break;
+                    case ExifInterface.ORIENTATION_ROTATE_270: rotation = 270; break;
+                    default: break;
+                }
+            }
         } catch (Throwable ignored) {
         }
+        if (rotation == 0) return src;
+        Matrix m = new Matrix();
+        m.postRotate(rotation);
+        return Bitmap.createBitmap(src, 0, 0, src.getWidth(), src.getHeight(), m, true);
     }
 
     private void loadAllSavedPhotos() {
@@ -684,23 +940,417 @@ public class MainActivity extends Activity {
             Thread.sleep(250);
         } catch (InterruptedException ignored) {
         }
-        File[] files = photoDir().listFiles();
-        if (files == null) return;
-        for (File f : files) {
-            String name = f.getName();
-            if (!name.startsWith("2027-") || !name.endsWith(".jpg") || name.length() != 14) continue;
-            try {
-                int month = Integer.parseInt(name.substring(5, 7));
-                int day = Integer.parseInt(name.substring(8, 10));
-                Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
-                if (bmp == null) continue;
-                Bitmap scaled = scaleDown(bmp, MAX_W, MAX_H);
-                if (scaled != bmp) bmp.recycle();
-                postBitmapToBlood(month, day, scaled);
-                scaled.recycle();
-            } catch (Throwable ignored) {
+        Set<String> loaded = new HashSet<>();
+        File[] thumbs = selfieThumbDir().listFiles();
+        if (thumbs != null) {
+            for (File f : thumbs) {
+                if (loadThumbFile(f)) loaded.add(f.getName());
             }
         }
+        File[] legacy = photoDir().listFiles();
+        if (legacy != null) {
+            for (File f : legacy) {
+                if (!loaded.contains(f.getName())) {
+                    loadThumbFile(f);
+                }
+            }
+        }
+    }
+
+    private boolean loadThumbFile(File f) {
+        String name = f.getName();
+        if (!matchesSelfieName(name, 0)) return false;
+        try {
+            int month = Integer.parseInt(name.substring(5, 7));
+            int day = Integer.parseInt(name.substring(8, 10));
+            Bitmap bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
+            if (bmp == null) return false;
+            Bitmap scaled = scaleDown(bmp, MAX_W, MAX_H);
+            if (scaled != bmp) bmp.recycle();
+            postBitmapToBlood(month, day, scaled);
+            scaled.recycle();
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void shareUri(Uri uri, String mime, String chooserTitle) {
+        Intent share = new Intent(Intent.ACTION_SEND);
+        share.setType(mime);
+        share.putExtra(Intent.EXTRA_STREAM, uri);
+        share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(Intent.createChooser(share, chooserTitle));
+    }
+
+    // ── Year-End & Monthly Selfie Video Exporter (MediaCodec H.264 MP4) ───────
+
+    public static void openVideoExportDialog(int monthFilter) {
+        MainActivity act = sInstance.get();
+        if (act == null) return;
+        final List<File> frames = act.listAllSelfieFullFiles(monthFilter);
+        if (frames.isEmpty()) {
+            act.runOnUiThread(() -> Toast.makeText(act,
+                "No selfies saved yet. Take a selfie or seed demo selfies in Settings → Testing Lab.",
+                Toast.LENGTH_LONG).show());
+            return;
+        }
+        act.runOnUiThread(() -> {
+            android.content.Context dctx = dialogCtx(act);
+            float density = act.getResources().getDisplayMetrics().density;
+            int padH = Math.round(20 * density);
+            int padV = Math.round(10 * density);
+
+            LinearLayout box = new LinearLayout(dctx);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(padH, padV, padH, padV);
+
+            TextView info = new TextView(dctx);
+            info.setText(frames.size() + " selfie" + (frames.size() == 1 ? "" : "s") + " ready to render");
+            info.setPadding(0, 0, 0, Math.round(10 * density));
+            box.addView(info);
+
+            TextView aspectLbl = new TextView(dctx);
+            aspectLbl.setText("Format");
+            box.addView(aspectLbl);
+
+            String[] aspectOpts = new String[] { "1:1 Square (1080×1080)", "9:16 Vertical (1080×1920)" };
+            Spinner aspectSpinner = new Spinner(dctx);
+            aspectSpinner.setAdapter(new ArrayAdapter<>(dctx, android.R.layout.simple_spinner_dropdown_item, aspectOpts));
+            box.addView(aspectSpinner);
+
+            TextView speedLbl = new TextView(dctx);
+            speedLbl.setText("Pacing");
+            speedLbl.setPadding(0, Math.round(10 * density), 0, 0);
+            box.addView(speedLbl);
+
+            String[] speedOpts = new String[] { "Balanced (6 fps)", "Fast (10 fps)", "Slow (3 fps)" };
+            int[] fpsVals = new int[] { 6, 10, 3 };
+            Spinner speedSpinner = new Spinner(dctx);
+            speedSpinner.setAdapter(new ArrayAdapter<>(dctx, android.R.layout.simple_spinner_dropdown_item, speedOpts));
+            box.addView(speedSpinner);
+
+            CheckBox stampBox = new CheckBox(dctx);
+            stampBox.setText("Stamp date on each frame");
+            stampBox.setChecked(true);
+            box.addView(stampBox);
+
+            CheckBox titleBox = new CheckBox(dctx);
+            titleBox.setText("Include title card (1 sec)");
+            titleBox.setChecked(true);
+            box.addView(titleBox);
+
+            String title = monthFilter > 0 ? (MONTH_NAMES[monthFilter] + " Selfie Reel") : "2027 Selfie Video";
+            new AlertDialog.Builder(dctx)
+                .setTitle(title)
+                .setView(box)
+                .setPositiveButton("Export MP4", (d, w) -> {
+                    boolean vertical = aspectSpinner.getSelectedItemPosition() == 1;
+                    int fps = fpsVals[speedSpinner.getSelectedItemPosition()];
+                    boolean stamp = stampBox.isChecked();
+                    boolean titleCard = titleBox.isChecked();
+                    act.startVideoExport(frames, monthFilter, vertical, fps, stamp, titleCard);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        });
+    }
+
+    private void startVideoExport(List<File> frames, int monthFilter, boolean vertical, int fps, boolean stampDate, boolean includeTitle) {
+        final AlertDialog prog = new AlertDialog.Builder(dialogCtx(this))
+            .setTitle("Rendering video...")
+            .setMessage("Encoding " + frames.size() + " frames (" + (vertical ? "9:16" : "1:1") + ")...")
+            .setCancelable(false)
+            .create();
+        prog.show();
+
+        new Thread(() -> {
+            final int W = 1080;
+            final int H = vertical ? 1920 : 1080;
+            File tmpMp4 = new File(getCacheDir(), "p2027_export_" + System.currentTimeMillis() + ".mp4");
+            MediaCodec encoder = null;
+            MediaMuxer muxer = null;
+            Surface inputSurface = null;
+            try {
+                MediaFormat format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, W, H);
+                format.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
+                format.setInteger(MediaFormat.KEY_BIT_RATE, vertical ? 6_000_000 : 4_500_000);
+                format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
+                format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
+
+                encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+                encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                inputSurface = encoder.createInputSurface();
+                encoder.start();
+
+                muxer = new MediaMuxer(tmpMp4.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+                MediaCodec.BufferInfo bufInfo = new MediaCodec.BufferInfo();
+                int trackIdx = -1;
+                boolean muxerStarted = false;
+                long outPtsUs = 0L;
+                long frameDurUs = 1_000_000L / Math.max(1, fps);
+
+                Paint bmpP = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+                Paint bgP = new Paint(Paint.ANTI_ALIAS_FLAG);
+                Paint textP = new Paint(Paint.ANTI_ALIAS_FLAG);
+                textP.setColor(Color.WHITE);
+                textP.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+
+                if (includeTitle) {
+                    String titleTxt = monthFilter > 0 ? (MONTH_NAMES[monthFilter].toUpperCase(Locale.US) + " 2027") : "MY 2027";
+                    for (int k = 0; k < fps; k++) {
+                        Canvas c = inputSurface.lockCanvas(null);
+                        c.drawColor(Color.parseColor("#0D1117"));
+                        textP.setTextAlign(Paint.Align.CENTER);
+                        textP.setTextSize(vertical ? 104f : 92f);
+                        c.drawText(titleTxt, W / 2f, H / 2f - 10f, textP);
+                        textP.setTextSize(38f);
+                        textP.setColor(Color.parseColor("#9AA5B1"));
+                        c.drawText(frames.size() + " daily selfies", W / 2f, H / 2f + 56f, textP);
+                        textP.setColor(Color.WHITE);
+                        textP.setTextAlign(Paint.Align.LEFT);
+                        inputSurface.unlockCanvasAndPost(c);
+                        long[] res = drainEncoder(encoder, muxer, bufInfo, trackIdx, muxerStarted, false, outPtsUs, frameDurUs);
+                        trackIdx = (int) res[0];
+                        muxerStarted = res[1] == 1L;
+                        outPtsUs = res[2];
+                    }
+                }
+
+                for (File f : frames) {
+                    Bitmap img = BitmapFactory.decodeFile(f.getAbsolutePath());
+                    if (img == null) continue;
+                    Canvas c = inputSurface.lockCanvas(null);
+                    c.drawColor(Color.BLACK);
+                    drawCenterCrop(c, img, new RectF(0, 0, W, H), bmpP);
+                    img.recycle();
+
+                    if (stampDate && f.getName().length() == 14) {
+                        int m = Integer.parseInt(f.getName().substring(5, 7));
+                        int d = Integer.parseInt(f.getName().substring(8, 10));
+                        String label = MONTH_SHORT[Math.max(1, Math.min(12, m))] + " " + d;
+                        textP.setTextSize(36f);
+                        float pillW = textP.measureText(label) + 56f;
+                        bgP.setColor(Color.argb(145, 13, 17, 23));
+                        float bx = 44f;
+                        float by = H - (vertical ? 180f : 112f);
+                        c.drawRoundRect(new RectF(bx, by, bx + pillW, by + 68f), 18f, 18f, bgP);
+                        textP.setColor(Color.WHITE);
+                        c.drawText(label, bx + 28f, by + 47f, textP);
+                    }
+                    inputSurface.unlockCanvasAndPost(c);
+                    long[] res = drainEncoder(encoder, muxer, bufInfo, trackIdx, muxerStarted, false, outPtsUs, frameDurUs);
+                    trackIdx = (int) res[0];
+                    muxerStarted = res[1] == 1L;
+                    outPtsUs = res[2];
+                }
+
+                encoder.signalEndOfInputStream();
+                long[] res = drainEncoder(encoder, muxer, bufInfo, trackIdx, muxerStarted, true, outPtsUs, frameDurUs);
+                muxerStarted = res[1] == 1L;
+
+                if (muxerStarted) muxer.stop();
+                muxer.release();
+                muxer = null;
+                encoder.stop();
+                encoder.release();
+                encoder = null;
+                if (inputSurface != null) { inputSurface.release(); inputSurface = null; }
+
+                String suffix = vertical ? "9x16" : "1x1";
+                String outName = (monthFilter > 0
+                    ? String.format(Locale.US, "Planner2027_%s_%s_%d.mp4", MONTH_SHORT[monthFilter], suffix, System.currentTimeMillis())
+                    : String.format(Locale.US, "Planner2027_Year_%s_%d.mp4", suffix, System.currentTimeMillis()));
+                Uri videoUri = saveMp4ToGallery(tmpMp4, outName);
+                //noinspection ResultOfMethodCallIgnored
+                tmpMp4.delete();
+
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (prog.isShowing()) prog.dismiss();
+                    if (videoUri != null) {
+                        new AlertDialog.Builder(dialogCtx(this))
+                            .setTitle("Video ready!")
+                            .setMessage("Saved to Movies/Planner2027/" + outName)
+                            .setPositiveButton("Play", (d, w) -> {
+                                Intent view = new Intent(Intent.ACTION_VIEW);
+                                view.setDataAndType(videoUri, "video/mp4");
+                                view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                                startActivity(view);
+                            })
+                            .setNeutralButton("Share", (d, w) -> shareUri(videoUri, "video/mp4", "Share 2027 video"))
+                            .setNegativeButton("Done", null)
+                            .show();
+                    } else {
+                        Toast.makeText(this, "Could not save video to gallery", Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (Throwable e) {
+                try { if (muxer != null) muxer.release(); } catch (Throwable ignored) {}
+                try { if (encoder != null) encoder.release(); } catch (Throwable ignored) {}
+                try { if (inputSurface != null) inputSurface.release(); } catch (Throwable ignored) {}
+                //noinspection ResultOfMethodCallIgnored
+                tmpMp4.delete();
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (prog.isShowing()) prog.dismiss();
+                    Toast.makeText(this, "Video export failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        }, "planner-video-export").start();
+    }
+
+    private static long[] drainEncoder(
+        MediaCodec encoder, MediaMuxer muxer, MediaCodec.BufferInfo info,
+        int trackIdx, boolean muxerStarted, boolean eos, long outPtsUs, long frameDurUs
+    ) {
+        final int TIMEOUT = 10_000;
+        final int MAX_EOS_RETRIES = 100;
+        int eosRetries = 0;
+        while (true) {
+            int status = encoder.dequeueOutputBuffer(info, TIMEOUT);
+            if (status == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                if (!eos) break;
+                if (++eosRetries >= MAX_EOS_RETRIES) break;
+            } else if (status == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                trackIdx = muxer.addTrack(encoder.getOutputFormat());
+                muxer.start();
+                muxerStarted = true;
+            } else if (status >= 0) {
+                eosRetries = 0;
+                ByteBuffer buf = encoder.getOutputBuffer(status);
+                if (buf != null && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0 && muxerStarted) {
+                    info.presentationTimeUs = outPtsUs;
+                    outPtsUs += frameDurUs;
+                    buf.position(info.offset);
+                    buf.limit(info.offset + info.size);
+                    muxer.writeSampleData(trackIdx, buf, info);
+                }
+                encoder.releaseOutputBuffer(status, false);
+                if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
+            }
+        }
+        return new long[] { trackIdx, muxerStarted ? 1L : 0L, outPtsUs };
+    }
+
+    private Uri saveMp4ToGallery(File mp4, String fileName) {
+        Uri uri = null;
+        try {
+            ContentValues cv = new ContentValues();
+            cv.put(MediaStore.Video.Media.DISPLAY_NAME, fileName);
+            cv.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
+            if (Build.VERSION.SDK_INT >= 29) {
+                cv.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Planner2027");
+                cv.put(MediaStore.Video.Media.IS_PENDING, 1);
+            }
+            uri = getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cv);
+            if (uri == null) return null;
+            try (java.io.FileInputStream fis = new java.io.FileInputStream(mp4);
+                 java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
+                if (os == null) {
+                    try { getContentResolver().delete(uri, null, null); } catch (Throwable ignored) {}
+                    return null;
+                }
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = fis.read(buf)) > 0) os.write(buf, 0, n);
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                cv.clear();
+                cv.put(MediaStore.Video.Media.IS_PENDING, 0);
+                getContentResolver().update(uri, cv, null, null);
+            }
+            return uri;
+        } catch (Throwable ignored) {
+            if (uri != null) {
+                try { getContentResolver().delete(uri, null, null); } catch (Throwable ignored2) {}
+            }
+            return null;
+        }
+    }
+
+    // ── Testing Lab: Demo Seeders & Clear ─────────────────────────────────────
+
+    private void seedDemoSelfies() {
+        try {
+            int[][] palettes = {
+                { Color.parseColor("#1D4ED8"), Color.parseColor("#0F766E") },
+                { Color.parseColor("#C2410C"), Color.parseColor("#7C2D12") },
+                { Color.parseColor("#4F46E5"), Color.parseColor("#0EA5E9") },
+                { Color.parseColor("#059669"), Color.parseColor("#134E4A") },
+                { Color.parseColor("#DB2777"), Color.parseColor("#7C3AED") },
+                { Color.parseColor("#D97706"), Color.parseColor("#DC2626") },
+            };
+            for (int m = 1; m <= 12; m++) {
+                int day = 1 + (m % 14);
+                int[] pal = palettes[(m - 1) % palettes.length];
+                Bitmap bmp = makeDemoCard(1080, 1080, pal[0], pal[1], MONTH_SHORT[m] + " " + day, "Demo Selfie #" + m);
+                saveSelfieDual(bmp, m, day);
+                bmp.recycle();
+            }
+            runOnUiThread(() -> Toast.makeText(this, "Seeded 12 demo selfies (Jan–Dec)!", Toast.LENGTH_SHORT).show());
+        } finally {
+            sSeedingSelfies.set(false);
+        }
+    }
+
+    private void clearAllPhotos() {
+        deleteDirContents(selfieFullDir());
+        deleteDirContents(selfieThumbDir());
+        deleteDirContents(photoDir());
+        if (mView != null) {
+            mView.postEvent(EV_CLEAR_PHOTOS, new byte[] { 1 });
+        }
+        runOnUiThread(() -> Toast.makeText(this, "Cleared all saved selfies", Toast.LENGTH_SHORT).show());
+    }
+
+    private static void deleteDirContents(File dir) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        }
+    }
+
+    private static Bitmap makeDemoCard(int w, int h, int c1, int c2, String bigText, String subText) {
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bg.setShader(new LinearGradient(0, 0, w, h, c1, c2, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, w, h, bg);
+
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(Color.argb(60, 255, 255, 255));
+        c.drawCircle(w * 0.5f, h * 0.42f, w * 0.16f, p);
+        c.drawOval(new RectF(w * 0.25f, h * 0.60f, w * 0.75f, h * 0.92f), p);
+
+        p.setColor(Color.WHITE);
+        p.setTextAlign(Paint.Align.CENTER);
+        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        p.setTextSize(w * 0.12f);
+        c.drawText(bigText, w * 0.5f, h * 0.46f, p);
+
+        p.setTextSize(w * 0.045f);
+        p.setColor(Color.argb(220, 255, 255, 255));
+        c.drawText(subText, w * 0.5f, h * 0.54f, p);
+        return bmp;
+    }
+
+    private static void drawCenterCrop(Canvas c, Bitmap src, RectF dst, Paint paint) {
+        float srcRatio = (float) src.getWidth() / Math.max(1, src.getHeight());
+        float dstRatio = dst.width() / Math.max(1f, dst.height());
+        Rect srcRect;
+        if (srcRatio > dstRatio) {
+            int cropW = Math.round(src.getHeight() * dstRatio);
+            int left = (src.getWidth() - cropW) / 2;
+            srcRect = new Rect(left, 0, left + cropW, src.getHeight());
+        } else {
+            int cropH = Math.round(src.getWidth() / dstRatio);
+            int top = (src.getHeight() - cropH) / 2;
+            srcRect = new Rect(0, top, src.getWidth(), top + cropH);
+        }
+        c.drawBitmap(src, srcRect, dst, paint);
     }
 
     private static Bitmap scaleDown(Bitmap src, int maxW, int maxH) {
