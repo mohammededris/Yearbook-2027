@@ -10,8 +10,6 @@ pub const EV_SETTINGS: i32 = 1006i32
 pub const EV_SAVE_MEMORY: i32 = 1007i32
 pub const EV_DELETE_MEMORY: i32 = 1008i32
 pub const EV_TODAY: i32 = 1009i32
-pub const EV_TEST_UNLOCK: i32 = 1010i32
-pub const EV_CLEAR_PHOTOS: i32 = 1011i32
 
 @derive(Copy, Eq, Show)
 pub enum Tab {
@@ -211,7 +209,6 @@ pub struct YearbookState {
     pub today_month: u64 = 0u64
     pub today_day: u64 = 0u64
     pub show_month_picker: bool = false
-    pub test_unlock: bool = false
     pub pending_export_video: i32 = -1i32
     pub dirty: bool = false
 }
@@ -637,14 +634,10 @@ pub fn YearbookState.delete_memory(mut s: YearbookState, month: u64, day: u64) {
 }
 
 pub fn YearbookState.can_log_day(s: YearbookState, month: u64, day: u64) -> bool {
-    if s.test_unlock { return true }
     s.today_year == YEAR && s.today_month == month && s.today_day == day
 }
 
 pub fn YearbookState.day_lock_message(s: YearbookState, month: u64, day: u64) -> str {
-    if s.test_unlock {
-        return "Unlocked (testing mode)"
-    }
     if s.today_year == 0u64 {
         return "Syncing today's date..."
     }

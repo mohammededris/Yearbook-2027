@@ -63,7 +63,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends Activity {
     private static final int REQ_PICK_PHOTO = 4201;
@@ -77,8 +76,6 @@ public class MainActivity extends Activity {
     private static final int EV_SAVE_MEMORY = 1007;
     private static final int EV_DELETE_MEMORY = 1008;
     private static final int EV_TODAY = 1009;
-    private static final int EV_TEST_UNLOCK = 1010;
-    private static final int EV_CLEAR_PHOTOS = 1011;
 
     private static final String[] MONTH_NAMES = {
         "", "January", "February", "March", "April", "May", "June",
@@ -101,7 +98,6 @@ public class MainActivity extends Activity {
 
     private static WeakReference<MainActivity> sInstance = new WeakReference<>(null);
     private static volatile boolean sDarkMode = false;
-    private static final AtomicBoolean sSeedingSelfies = new AtomicBoolean(false);
     private BloodView mView;
 
     private static int dialogTheme() {
@@ -203,8 +199,6 @@ public class MainActivity extends Activity {
         } catch (InterruptedException ignored) {
         }
         android.content.SharedPreferences sp = getSharedPreferences("yearbook2027", MODE_PRIVATE);
-        boolean testUnlock = sp.getBoolean("testUnlock", false);
-        postTestUnlock(testUnlock);
         if (!sp.contains("country")) return;
         String code = sp.getString("country", "EG");
         int wk = sp.getInt("weekend", 0);
@@ -212,11 +206,6 @@ public class MainActivity extends Activity {
         String name = new Locale("", code).getDisplayCountry(Locale.ENGLISH);
         postSettings(code, name, wk, ws);
         fetchOrLoadHolidays(code);
-    }
-
-    private void postTestUnlock(boolean unlock) {
-        if (mView == null) return;
-        mView.postEvent(EV_TEST_UNLOCK, new byte[] { (byte) (unlock ? 1 : 0) });
     }
 
     private void postSettings(String code, String name, int wk, int ws) {
@@ -359,50 +348,6 @@ public class MainActivity extends Activity {
             weekStartSpinner.setSelection(Math.max(0, Math.min(1, currentWeekStart)));
             container.addView(weekStartSpinner);
 
-            // Testing / Demo Lab section
-            View divider = new View(dctx);
-            divider.setBackgroundColor(sDarkMode ? Color.parseColor("#30363D") : Color.parseColor("#DAE0E8"));
-            LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(density)));
-            divLp.setMargins(0, Math.round(16 * density), 0, Math.round(12 * density));
-            container.addView(divider, divLp);
-
-            TextView labLabel = new TextView(dctx);
-            labLabel.setText("Testing Lab (for trying features in 2026)");
-            labLabel.setTypeface(Typeface.DEFAULT_BOLD);
-            labLabel.setPadding(0, 0, 0, Math.round(6 * density));
-            container.addView(labLabel);
-
-            android.content.SharedPreferences sp = act.getSharedPreferences("yearbook2027", MODE_PRIVATE);
-            CheckBox unlockBox = new CheckBox(dctx);
-            unlockBox.setText("Unlock same-day lock (testing)");
-            unlockBox.setChecked(sp.getBoolean("testUnlock", false));
-            container.addView(unlockBox);
-
-            Button seedSelfiesBtn = new Button(dctx);
-            seedSelfiesBtn.setText("Seed 12 demo selfies (Jan–Dec)");
-            seedSelfiesBtn.setAllCaps(false);
-            seedSelfiesBtn.setOnClickListener(v -> {
-                if (!sSeedingSelfies.compareAndSet(false, true)) {
-                    Toast.makeText(act, "Already seeding demo selfies...", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                Toast.makeText(act, "Generating 12 demo selfies...", Toast.LENGTH_SHORT).show();
-                new Thread(act::seedDemoSelfies, "yearbook-seed-selfies").start();
-            });
-            container.addView(seedSelfiesBtn);
-
-            Button clearBtn = new Button(dctx);
-            clearBtn.setText("Clear all saved selfies");
-            clearBtn.setAllCaps(false);
-            clearBtn.setOnClickListener(v -> new AlertDialog.Builder(dctx)
-                .setTitle("Clear all selfies?")
-                .setMessage("This deletes all saved daily selfies on this device.")
-                .setPositiveButton("Clear", (dd, ww) -> new Thread(act::clearAllPhotos, "yearbook-clear").start())
-                .setNegativeButton("Cancel", null)
-                .show());
-            container.addView(clearBtn);
-
             ScrollView scroll = new ScrollView(dctx);
             scroll.addView(container);
 
@@ -431,15 +376,12 @@ public class MainActivity extends Activity {
                     String name = countries.get(idx)[1];
                     int wk = weekendSpinner.getSelectedItemPosition();
                     int ws = weekStartSpinner.getSelectedItemPosition();
-                    boolean unlock = unlockBox.isChecked();
                     act.getSharedPreferences("yearbook2027", MODE_PRIVATE).edit()
                         .putString("country", code)
                         .putInt("weekend", wk)
                         .putInt("weekStart", ws)
-                        .putBoolean("testUnlock", unlock)
                         .apply();
                     act.postSettings(code, name, wk, ws);
-                    act.postTestUnlock(unlock);
                     act.fetchOrLoadHolidays(code);
                 })
                 .setNegativeButton("Cancel", null)
@@ -991,7 +933,7 @@ public class MainActivity extends Activity {
         final List<File> frames = act.listAllSelfieFullFiles(monthFilter);
         if (frames.isEmpty()) {
             act.runOnUiThread(() -> Toast.makeText(act,
-                "No selfies saved yet. Take a selfie or seed demo selfies in Settings → Testing Lab.",
+                "No selfies saved yet. Take a daily selfie first.",
                 Toast.LENGTH_LONG).show());
             return;
         }
@@ -1267,74 +1209,6 @@ public class MainActivity extends Activity {
             }
             return null;
         }
-    }
-
-    // ── Testing Lab: Demo Seeders & Clear ─────────────────────────────────────
-
-    private void seedDemoSelfies() {
-        try {
-            int[][] palettes = {
-                { Color.parseColor("#1D4ED8"), Color.parseColor("#0F766E") },
-                { Color.parseColor("#C2410C"), Color.parseColor("#7C2D12") },
-                { Color.parseColor("#4F46E5"), Color.parseColor("#0EA5E9") },
-                { Color.parseColor("#059669"), Color.parseColor("#134E4A") },
-                { Color.parseColor("#DB2777"), Color.parseColor("#7C3AED") },
-                { Color.parseColor("#D97706"), Color.parseColor("#DC2626") },
-            };
-            for (int m = 1; m <= 12; m++) {
-                int day = 1 + (m % 14);
-                int[] pal = palettes[(m - 1) % palettes.length];
-                Bitmap bmp = makeDemoCard(1080, 1080, pal[0], pal[1], MONTH_SHORT[m] + " " + day, "Demo Selfie #" + m);
-                saveSelfieDual(bmp, m, day);
-                bmp.recycle();
-            }
-            runOnUiThread(() -> Toast.makeText(this, "Seeded 12 demo selfies (Jan–Dec)!", Toast.LENGTH_SHORT).show());
-        } finally {
-            sSeedingSelfies.set(false);
-        }
-    }
-
-    private void clearAllPhotos() {
-        deleteDirContents(selfieFullDir());
-        deleteDirContents(selfieThumbDir());
-        deleteDirContents(photoDir());
-        if (mView != null) {
-            mView.postEvent(EV_CLEAR_PHOTOS, new byte[] { 1 });
-        }
-        runOnUiThread(() -> Toast.makeText(this, "Cleared all saved selfies", Toast.LENGTH_SHORT).show());
-    }
-
-    private static void deleteDirContents(File dir) {
-        File[] files = dir.listFiles();
-        if (files == null) return;
-        for (File f : files) {
-            //noinspection ResultOfMethodCallIgnored
-            f.delete();
-        }
-    }
-
-    private static Bitmap makeDemoCard(int w, int h, int c1, int c2, String bigText, String subText) {
-        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(bmp);
-        Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
-        bg.setShader(new LinearGradient(0, 0, w, h, c1, c2, Shader.TileMode.CLAMP));
-        c.drawRect(0, 0, w, h, bg);
-
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(Color.argb(60, 255, 255, 255));
-        c.drawCircle(w * 0.5f, h * 0.42f, w * 0.16f, p);
-        c.drawOval(new RectF(w * 0.25f, h * 0.60f, w * 0.75f, h * 0.92f), p);
-
-        p.setColor(Color.WHITE);
-        p.setTextAlign(Paint.Align.CENTER);
-        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-        p.setTextSize(w * 0.12f);
-        c.drawText(bigText, w * 0.5f, h * 0.46f, p);
-
-        p.setTextSize(w * 0.045f);
-        p.setColor(Color.argb(220, 255, 255, 255));
-        c.drawText(subText, w * 0.5f, h * 0.54f, p);
-        return bmp;
     }
 
     private static void drawCenterCrop(Canvas c, Bitmap src, RectF dst, Paint paint) {

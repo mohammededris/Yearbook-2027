@@ -841,9 +841,6 @@ fn draw_memories_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
                 v.space()
                 v.text("mp_cnt", "${s.photos.len()} / 365", muted)
             }
-            if s.test_unlock {
-                v.text("mp_test_badge", "Testing mode: same-day lock unlocked", photo_pill)
-            }
             if s.photo_for(s.sel_month, s.sel_day) is .Some(ph) {
                 v.image("day_photo", ui.Size { w: ph.w.to_f32(), h: ph.h.to_f32() }, ph.image_id)
             } else {
@@ -1234,19 +1231,6 @@ pub fn android_event(
                 slot.surface.inner.window.invalidate()
             }
         }
-    } else if kind == ui.android.EV_EXTERNAL && a == EV_TEST_UNLOCK {
-        if text.len() >= 1u64 {
-            slot.state.test_unlock = text[0u64] != 0u8
-            slot.surface.inner.window.invalidate()
-        }
-    } else if kind == ui.android.EV_EXTERNAL && a == EV_CLEAR_PHOTOS {
-        let old_ids = slot.state.clear_photos()
-        for old_id in old_ids {
-            if !old_id.is_none() {
-                let _ = ui.WindowHost.release_image(handle, old_id.raw.to_u64())
-            }
-        }
-        slot.surface.inner.window.invalidate()
     } else {
         let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
         ui.android.route_with(mut slot.surface.inner.window, mut slot.state, ev, draw, on)

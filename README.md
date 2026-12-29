@@ -113,9 +113,3 @@ Output: `build/android/yearbook2027.apk` (~1.6 MB, debug-signed for `arm64-v8a`)
 The launcher icon combines the **Yearbook 2027** calendar mark with the Palestine flag map vector (`assets/palestine_flag_map.svg`), rendered crisply across all Android adaptive and legacy mipmap densities (`mdpi`–`xxxhdpi`).
 
 - Source SVG: [File:Flag map of Mandatory Palestine with a Palestinian flag.svg](https://commons.wikimedia.org/wiki/File:Flag_map_of_Mandatory_Palestine_with_a_Palestinian_flag.svg) (Wikimedia Commons).
-
----
-
-## Testing Lab
-
-Inside **Settings**, a built-in testing lab lets you seed demo selfies, clear stored photos, or unlock date constraints for testing monthly and full-year MP4 exports without waiting through the calendar year.
