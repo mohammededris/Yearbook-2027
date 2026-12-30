@@ -13,6 +13,12 @@
   <img alt="Version" src="https://img.shields.io/badge/version-1.0.0-C2410C?style=flat-square" />
 </p>
 
+<p align="center">
+  <a href="https://rookieenough.github.io/Orion-Data/app/?id=yearbook-2027">
+    <img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png" alt="Get it on Orion Store" height="60" />
+  </a>
+</p>
+
 ---
 
 ## Overview
