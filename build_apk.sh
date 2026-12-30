@@ -23,7 +23,7 @@ echo "==> Compiling Java (BloodView + MainActivity)..."
   -cp "$PLATFORM_JAR" \
   -d "$OUT_DIR/classes" \
   "$BLOOD_JAVA_DIR"/org/bloodlang/ui/*.java \
-  java/com/edris/yearbook2027/MainActivity.java
+  java/com/edris/yearbook2027/*.java
 
 echo "==> Converting bytecode to DEX..."
 CLASS_FILES=()

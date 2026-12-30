@@ -5,3 +5,7 @@ build/
 *.so
 *.o
 .DS_Store
+promo/
+promo_ig/
+assets/promo*.mp4
+assets/populated_*.jpg

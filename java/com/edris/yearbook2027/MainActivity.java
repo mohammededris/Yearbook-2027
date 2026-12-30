@@ -1,9 +1,12 @@
 package com.edris.yearbook2027;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.TimePickerDialog;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -26,6 +29,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.text.InputType;
+import android.text.format.DateFormat;
 import android.view.Surface;
 import android.view.View;
 import android.view.Window;
@@ -67,6 +71,7 @@ import java.util.Set;
 public class MainActivity extends Activity {
     private static final int REQ_PICK_PHOTO = 4201;
     private static final int REQ_TAKE_PHOTO = 4202;
+    private static final int REQ_POST_NOTIF = 4203;
     private static final int EV_PHOTO_LOADED = 1001;
     private static final int EV_ADD_GOAL = 1002;
     private static final int EV_EDIT_GOAL = 1003;
@@ -140,6 +145,51 @@ public class MainActivity extends Activity {
         new Thread(this::loadSavedSettings, "yearbook-settings").start();
         // Send today's real local date so Blood enforces same-day photo/memory logging.
         new Thread(this::postTodayDateDelayed, "yearbook-today").start();
+
+        // Ensure daily selfie reminders are scheduled (default: 3 times a day).
+        SelfieReminderScheduler.scheduleAll(this);
+        maybeRequestNotificationPermissionOnce();
+        handleReminderIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleReminderIntent(intent);
+    }
+
+    private void handleReminderIntent(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra(SelfieReminderScheduler.EXTRA_OPEN_SELFIE, false)) {
+            return;
+        }
+        intent.removeExtra(SelfieReminderScheduler.EXTRA_OPEN_SELFIE);
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        int m = cal.get(java.util.Calendar.MONTH) + 1;
+        int d = cal.get(java.util.Calendar.DAY_OF_MONTH);
+        mView.postDelayed(() -> openPhotoPicker(m, d), 250);
+    }
+
+    private void maybeRequestNotificationPermissionOnce() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (!SelfieReminderScheduler.isEnabled(this)) return;
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return;
+        android.content.SharedPreferences sp = getSharedPreferences(SelfieReminderScheduler.PREFS_NAME, MODE_PRIVATE);
+        if (sp.getBoolean(SelfieReminderScheduler.KEY_PERM_ASKED, false)) return;
+        sp.edit().putBoolean(SelfieReminderScheduler.KEY_PERM_ASKED, true).apply();
+        requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQ_POST_NOTIF);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_POST_NOTIF) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                SelfieReminderScheduler.scheduleAll(this);
+            } else {
+                Toast.makeText(this, "Enable notification permission to receive daily selfie reminders.", Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     @Override
@@ -348,6 +398,98 @@ public class MainActivity extends Activity {
             weekStartSpinner.setSelection(Math.max(0, Math.min(1, currentWeekStart)));
             container.addView(weekStartSpinner);
 
+            // ── Daily Selfie Reminders ────────────────────────────────────────
+            View divider = new View(dctx);
+            LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(1 * density)));
+            divLp.setMargins(0, Math.round(16 * density), 0, Math.round(10 * density));
+            divider.setLayoutParams(divLp);
+            divider.setBackgroundColor(sDarkMode ? Color.parseColor("#2D333B") : Color.parseColor("#D8DEE4"));
+            container.addView(divider);
+
+            final boolean curNotifEnabled = SelfieReminderScheduler.isEnabled(act);
+            final List<int[]> curTimes = SelfieReminderScheduler.getTimes(act);
+            final List<int[]> slotTimes = new ArrayList<>();
+            for (int i = 0; i < SelfieReminderScheduler.MAX_SLOTS; i++) {
+                if (i < curTimes.size()) {
+                    slotTimes.add(new int[] { curTimes.get(i)[0], curTimes.get(i)[1] });
+                } else {
+                    slotTimes.add(SelfieReminderScheduler.fallbackTimeForSlot(i));
+                }
+            }
+
+            CheckBox notifCheck = new CheckBox(dctx);
+            notifCheck.setText("Daily selfie reminders");
+            notifCheck.setChecked(curNotifEnabled);
+            container.addView(notifCheck);
+
+            LinearLayout notifDetails = new LinearLayout(dctx);
+            notifDetails.setOrientation(LinearLayout.VERTICAL);
+            notifDetails.setVisibility(curNotifEnabled ? View.VISIBLE : View.GONE);
+            notifDetails.setPadding(0, Math.round(6 * density), 0, 0);
+            container.addView(notifDetails);
+
+            TextView cntLabel = new TextView(dctx);
+            cntLabel.setText("Reminders per day");
+            cntLabel.setPadding(0, 0, 0, Math.round(4 * density));
+            notifDetails.addView(cntLabel);
+
+            String[] countOptions = new String[] { "1 time a day", "2 times a day", "3 times a day (default)", "4 times a day", "5 times a day" };
+            Spinner countSpinner = new Spinner(dctx);
+            countSpinner.setAdapter(new ArrayAdapter<>(dctx, android.R.layout.simple_spinner_dropdown_item, countOptions));
+            int initialCountIdx = Math.max(0, Math.min(SelfieReminderScheduler.MAX_SLOTS - 1, curTimes.size() - 1));
+            countSpinner.setSelection(initialCountIdx);
+            notifDetails.addView(countSpinner);
+
+            LinearLayout timesList = new LinearLayout(dctx);
+            timesList.setOrientation(LinearLayout.VERTICAL);
+            timesList.setPadding(0, Math.round(8 * density), 0, 0);
+            notifDetails.addView(timesList);
+
+            final Runnable rebuildTimeRows = () -> {
+                timesList.removeAllViews();
+                int count = countSpinner.getSelectedItemPosition() + 1;
+                for (int i = 0; i < count; i++) {
+                    final int idx = i;
+                    LinearLayout row = new LinearLayout(dctx);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                    row.setPadding(0, Math.round(2 * density), 0, Math.round(2 * density));
+
+                    TextView lbl = new TextView(dctx);
+                    lbl.setText("Reminder " + (idx + 1));
+                    LinearLayout.LayoutParams lblLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                    lbl.setLayoutParams(lblLp);
+                    row.addView(lbl);
+
+                    Button timeBtn = new Button(dctx);
+                    timeBtn.setAllCaps(false);
+                    timeBtn.setText(SelfieReminderScheduler.formatTime(act, slotTimes.get(idx)[0], slotTimes.get(idx)[1]));
+                    timeBtn.setOnClickListener(v -> {
+                        int[] cur = slotTimes.get(idx);
+                        boolean is24 = DateFormat.is24HourFormat(act);
+                        new TimePickerDialog(dctx, (picker, hourOfDay, minute) -> {
+                            slotTimes.set(idx, new int[] { hourOfDay, minute });
+                            timeBtn.setText(SelfieReminderScheduler.formatTime(act, hourOfDay, minute));
+                        }, cur[0], cur[1], is24).show();
+                    });
+                    row.addView(timeBtn);
+                    timesList.addView(row);
+                }
+            };
+
+            notifCheck.setOnCheckedChangeListener((btn, checked) ->
+                notifDetails.setVisibility(checked ? View.VISIBLE : View.GONE));
+            countSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override
+                public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                    rebuildTimeRows.run();
+                }
+                @Override
+                public void onNothingSelected(AdapterView<?> parent) {}
+            });
+            rebuildTimeRows.run();
+
             ScrollView scroll = new ScrollView(dctx);
             scroll.addView(container);
 
@@ -383,6 +525,24 @@ public class MainActivity extends Activity {
                         .apply();
                     act.postSettings(code, name, wk, ws);
                     act.fetchOrLoadHolidays(code);
+
+                    boolean notifOn = notifCheck.isChecked();
+                    int count = countSpinner.getSelectedItemPosition() + 1;
+                    List<int[]> selectedTimes = new ArrayList<>();
+                    for (int i = 0; i < count; i++) {
+                        selectedTimes.add(slotTimes.get(i));
+                    }
+                    SelfieReminderScheduler.saveConfig(act, notifOn, selectedTimes);
+                    if (notifOn && Build.VERSION.SDK_INT >= 33
+                            && act.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                                != PackageManager.PERMISSION_GRANTED) {
+                        act.getSharedPreferences(SelfieReminderScheduler.PREFS_NAME, MODE_PRIVATE).edit()
+                            .putBoolean(SelfieReminderScheduler.KEY_PERM_ASKED, true).apply();
+                        act.requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQ_POST_NOTIF);
+                    }
+                    Toast.makeText(act,
+                        "Selfie reminders: " + SelfieReminderScheduler.summarize(act, notifOn, selectedTimes),
+                        Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
