@@ -38,10 +38,25 @@ done < <(find "$OUT_DIR/classes" -name '*.class' -print0)
   "${CLASS_FILES[@]}"
 
 echo "==> Packaging APK with aapt2..."
+MANIFEST_FILE="AndroidManifest.xml"
+if [ -n "${APP_PKG:-}" ]; then
+  MANIFEST_FILE="$OUT_DIR/AndroidManifest.xml"
+  APP_LABEL="${APP_LABEL:-Yearbook 2027 (Test)}"
+  python3 - "$MANIFEST_FILE" "$APP_PKG" "$APP_LABEL" <<'PY'
+import re, sys
+out_path, pkg, label = sys.argv[1], sys.argv[2], sys.argv[3]
+with open("AndroidManifest.xml", "r", encoding="utf-8") as f:
+    xml = f.read()
+xml = re.sub(r'package="[^"]+"', f'package="{pkg}"', xml, count=1)
+xml = re.sub(r'android:label="Yearbook 2027"', f'android:label="{label}"', xml)
+with open(out_path, "w", encoding="utf-8") as f:
+    f.write(xml)
+PY
+fi
 "$BUILD_TOOLS/aapt2" compile --dir res -o "$OUT_DIR/res.zip"
 "$BUILD_TOOLS/aapt2" link \
   -I "$PLATFORM_JAR" \
-  --manifest AndroidManifest.xml \
+  --manifest "$MANIFEST_FILE" \
   "$OUT_DIR/res.zip" \
   -o "$OUT_DIR/yearbook2027-unaligned.apk"
 

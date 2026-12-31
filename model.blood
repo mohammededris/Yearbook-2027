@@ -11,6 +11,11 @@ pub const EV_SAVE_MEMORY: i32 = 1007i32
 pub const EV_DELETE_MEMORY: i32 = 1008i32
 pub const EV_TODAY: i32 = 1009i32
 pub const EV_PHOTO_DATES: i32 = 1010i32
+pub const EV_ADD_TIMELAPSE: i32 = 1011i32
+pub const EV_EDIT_TIMELAPSE: i32 = 1012i32
+pub const EV_DELETE_TIMELAPSE: i32 = 1013i32
+pub const EV_TL_ONBOARD_STATE: i32 = 1014i32
+pub const EV_TIMELAPSES_LOADED: i32 = 1015i32
 
 @derive(Copy, Eq, Show)
 pub enum Tab {
@@ -146,7 +151,14 @@ pub struct Memory {
     pub mood: u64
 }
 
+pub struct Timelapse {
+    pub id: u64
+    pub name: str
+    pub front_cam: bool
+}
+
 pub struct PhotoMeta {
+    pub tl_id: u64
     pub month: u64
     pub day: u64
     pub w: u64
@@ -175,6 +187,11 @@ pub struct YearbookState {
     pub memories: Vec<Memory> = []
     pub photos: Vec<PhotoMeta> = []
     pub photo_dates: Vec<u64> = []
+    pub timelapses: Vec<Timelapse> = []
+    pub active_tl_id: u64 = 0u64
+    pub next_tl_id: u64 = 1u64
+    pub tl_onboard_done: bool = false
+    pub tl_onboard_step: u64 = 0u64
     pub inset_top: f32 = 0.0
     pub inset_bottom: f32 = 0.0
     pub inset_left: f32 = 0.0
@@ -186,6 +203,11 @@ pub struct YearbookState {
     pub pending_edit_goal_id: u64 = 0u64
     pub pending_delete_goal_id: u64 = 0u64
     pub active_dialog_is_ick: bool = false
+    pub pending_add_tl: bool = false
+    pub pending_edit_tl_id: u64 = 0u64
+    pub pending_del_tl_id: u64 = 0u64
+    pub pending_request_tl_dates: bool = false
+    pub pending_save_tls: bool = false
     pub pending_settings: bool = false
     pub pending_memory_dialog: bool = false
     pub pending_memory_prefill: str = ""
@@ -618,6 +640,150 @@ pub fn YearbookState.can_log_day(s: YearbookState, month: u64, day: u64) -> bool
     s.today_year == YEAR && s.today_month == month && s.today_day == day
 }
 
+pub fn YearbookState.active_tl_name(s: YearbookState) -> str {
+    if s.active_tl_id == 0u64 { return "Daily Selfie" }
+    for tl in s.timelapses {
+        if tl.id == s.active_tl_id { return tl.name.clone() }
+    }
+    "Daily Selfie"
+}
+
+pub fn YearbookState.active_tl_front_cam(s: YearbookState) -> bool {
+    if s.active_tl_id == 0u64 { return true }
+    for tl in s.timelapses {
+        if tl.id == s.active_tl_id { return tl.front_cam }
+    }
+    false
+}
+
+pub fn YearbookState.tl_name_for(s: YearbookState, id: u64) -> str {
+    if id == 0u64 { return "Daily Selfie" }
+    for tl in s.timelapses {
+        if tl.id == id { return tl.name.clone() }
+    }
+    "Timelapse"
+}
+
+pub fn YearbookState.add_timelapse(mut s: YearbookState, name: str, front_cam: bool) -> u64 {
+    let clean = name.trim()
+    if clean.is_empty() { return 0u64 }
+    let id = s.next_tl_id
+    s.next_tl_id += 1u64
+    s.timelapses.push(Timelapse { id, name: clean, front_cam })
+    s.select_timelapse(id)
+    s.pending_save_tls = true
+    s.dirty = true
+    id
+}
+
+pub fn YearbookState.rename_timelapse(mut s: YearbookState, id: u64, name: str) {
+    if id == 0u64 { return }
+    let clean = name.trim()
+    if clean.is_empty() { return }
+    let i: u64 = 0u64
+    while i < s.timelapses.len() {
+        if s.timelapses[i].id == id {
+            s.timelapses[i].name = clean
+            s.pending_save_tls = true
+            s.dirty = true
+            return
+        }
+        i += 1u64
+    }
+}
+
+pub fn YearbookState.delete_timelapse(mut s: YearbookState, id: u64) {
+    if id == 0u64 { return }
+    let next: Vec<Timelapse> = []
+    for tl in s.timelapses {
+        if tl.id != id { next.push(tl.clone()) }
+    }
+    s.timelapses = next
+    if s.active_tl_id == id {
+        s.select_timelapse(0u64)
+    }
+    s.pending_save_tls = true
+    s.dirty = true
+}
+
+pub fn YearbookState.select_timelapse(mut s: YearbookState, id: u64) {
+    let valid = id == 0u64
+    if !valid {
+        for tl in s.timelapses {
+            if tl.id == id { valid = true }
+        }
+    }
+    let next_id = if valid { id } else { 0u64 }
+    if s.active_tl_id != next_id {
+        s.active_tl_id = next_id
+        s.photo_dates = []
+        s.pending_request_tl_dates = true
+        s.pending_save_tls = true
+        s.dirty = true
+    }
+}
+
+pub fn YearbookState.encode_timelapses(s: YearbookState) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u64(s.active_tl_id)
+    out.push_str(",")
+    out.push_u64(s.next_tl_id)
+    out.push_str("\n")
+    for tl in s.timelapses {
+        out.push_str("T|")
+        out.push_u64(tl.id)
+        out.push_str("|")
+        out.push_str(if tl.front_cam { "1" } else { "0" })
+        out.push_str("|")
+        out.push_str(tl.name.replace("\n", " ").replace("|", "/"))
+        out.push_str("\n")
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn parse_timelapse_line(line: str) -> Option<Timelapse> {
+    let raw = if line.starts_with("T|") { line } else { "T|${line}" }
+    let parts = raw.split("|")
+    if parts.len() >= 4u64 {
+        let id = std.num.parse_u64(parts[1u64]) ?? 0u64
+        if id > 0u64 {
+            let front = parts[2u64] == "1"
+            return .Some(Timelapse { id, name: parts[3u64].clone(), front_cam: front })
+        }
+    }
+    .None
+}
+
+pub fn YearbookState.apply_timelapses_payload(mut s: YearbookState, text: str) {
+    let lines = text.lines()
+    if lines.len() == 0u64 { return }
+    let hdr = lines[0u64].trim().split(",")
+    let parsed: Vec<Timelapse> = []
+    let max_id: u64 = 0u64
+    let i: u64 = 1u64
+    while i < lines.len() {
+        let ln = lines[i].trim()
+        if !ln.is_empty() {
+            if parse_timelapse_line(ln) is .Some(tl) {
+                if tl.id > max_id { max_id = tl.id }
+                parsed.push(move tl)
+            }
+        }
+        i += 1u64
+    }
+    s.timelapses = parsed
+    let next_id = if hdr.len() >= 2u64 { std.num.parse_u64(hdr[1u64]) ?? 1u64 } else { 1u64 }
+    s.next_tl_id = if next_id <= max_id { max_id + 1u64 } else { next_id }
+    let wanted_active = if hdr.len() >= 1u64 { std.num.parse_u64(hdr[0u64]) ?? 0u64 } else { 0u64 }
+    let valid = wanted_active == 0u64
+    for tl in s.timelapses {
+        if tl.id == wanted_active { valid = true }
+    }
+    s.active_tl_id = if valid { wanted_active } else { 0u64 }
+    s.photo_dates = []
+    s.pending_request_tl_dates = true
+}
+
 pub fn YearbookState.day_lock_message(s: YearbookState, month: u64, day: u64) -> str {
     if s.today_year == 0u64 {
         return "Syncing today's date..."
@@ -652,7 +818,7 @@ pub fn YearbookState.memory_text_for(s: YearbookState, month: u64, day: u64) -> 
 
 pub fn YearbookState.photo_for(s: YearbookState, month: u64, day: u64) -> Option<PhotoMeta> {
     for p in s.photos {
-        if p.month == month && p.day == day {
+        if p.tl_id == s.active_tl_id && p.month == month && p.day == day {
             return .Some(p.clone())
         }
     }
@@ -674,6 +840,7 @@ pub fn YearbookState.has_photo(s: YearbookState, month: u64, day: u64) -> bool {
 pub fn YearbookState.photo_count(s: YearbookState) -> u64 {
     let n: u64 = s.photo_dates.len()
     for p in s.photos {
+        if p.tl_id != s.active_tl_id { continue }
         let key = photo_date_key(p.month, p.day)
         let seen = false
         for k in s.photo_dates {
@@ -696,21 +863,24 @@ pub fn YearbookState.mark_photo_date(mut s: YearbookState, month: u64, day: u64)
     s.photo_dates.push(key)
 }
 
-pub fn YearbookState.set_photo_single(mut s: YearbookState, month: u64, day: u64, w: u64, h: u64, image_id: ui.ImageId) -> Vec<ui.ImageId> {
-    s.mark_photo_date(month, day)
+pub fn YearbookState.set_photo_single(mut s: YearbookState, tl_id: u64, month: u64, day: u64, w: u64, h: u64, image_id: ui.ImageId) -> Vec<ui.ImageId> {
+    if tl_id == s.active_tl_id {
+        s.mark_photo_date(month, day)
+    }
     let old_ids: Vec<ui.ImageId> = []
     for p in s.photos {
         old_ids.push(p.image_id)
     }
-    s.photos = [PhotoMeta { month, day, w, h, image_id }]
+    s.photos = [PhotoMeta { tl_id, month, day, w, h, image_id }]
     old_ids
 }
 
 pub fn YearbookState.set_photo(mut s: YearbookState, month: u64, day: u64, w: u64, h: u64, image_id: ui.ImageId) -> Option<ui.ImageId> {
+    let tl_id = s.active_tl_id
     s.mark_photo_date(month, day)
     let i: u64 = 0u64
     while i < s.photos.len() {
-        if s.photos[i].month == month && s.photos[i].day == day {
+        if s.photos[i].tl_id == tl_id && s.photos[i].month == month && s.photos[i].day == day {
             let old = s.photos[i].image_id
             s.photos[i].w = w
             s.photos[i].h = h
@@ -719,11 +889,12 @@ pub fn YearbookState.set_photo(mut s: YearbookState, month: u64, day: u64, w: u6
         }
         i += 1u64
     }
-    s.photos.push(PhotoMeta { month, day, w, h, image_id })
+    s.photos.push(PhotoMeta { tl_id, month, day, w, h, image_id })
     .None
 }
 
 pub fn YearbookState.remove_photo(mut s: YearbookState, month: u64, day: u64) -> Option<ui.ImageId> {
+    let tl_id = s.active_tl_id
     let key = photo_date_key(month, day)
     let next_dates: Vec<u64> = []
     for k in s.photo_dates {
@@ -733,7 +904,7 @@ pub fn YearbookState.remove_photo(mut s: YearbookState, month: u64, day: u64) ->
     let removed: Option<ui.ImageId> = .None
     let next: Vec<PhotoMeta> = []
     for p in s.photos {
-        if p.month == month && p.day == day {
+        if p.tl_id == tl_id && p.month == month && p.day == day {
             removed = .Some(p.image_id)
         } else {
             next.push(p.clone())
@@ -830,7 +1001,7 @@ pub fn YearbookState.month_has_photo(s: YearbookState, month: u64) -> bool {
         if (k / 100u64) == month { return true }
     }
     for p in s.photos {
-        if p.month == month { return true }
+        if p.tl_id == s.active_tl_id && p.month == month { return true }
     }
     false
 }
@@ -934,7 +1105,7 @@ pub fn YearbookState.encode_snapshot(s: YearbookState) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
     let cc = s.country_code_str.replace("\n", " ").replace("|", "/").replace(",", "")
     let cn = s.country_name_str.replace("\n", " ").replace("|", "/")
-    out.push_str("P27V4|")
+    out.push_str("P27V5|")
     out.push_u64(s.sel_month)
     out.push_str(",")
     out.push_u64(s.sel_day)
@@ -950,12 +1121,27 @@ pub fn YearbookState.encode_snapshot(s: YearbookState) -> Vec<u8> {
     out.push_str(if s.week_start_mon { "1" } else { "0" })
     out.push_str(",")
     out.push_u64(s.next_ick_id)
+    out.push_str(",")
+    out.push_u64(s.active_tl_id)
+    out.push_str(",")
+    out.push_u64(s.next_tl_id)
+    out.push_str(",")
+    out.push_str(if s.tl_onboard_done { "1" } else { "0" })
     out.push_str("\n")
     out.push_str("C|")
     out.push_str(cc)
     out.push_str("|")
     out.push_str(cn)
     out.push_str("\n")
+    for tl in s.timelapses {
+        out.push_str("T|")
+        out.push_u64(tl.id)
+        out.push_str("|")
+        out.push_str(if tl.front_cam { "1" } else { "0" })
+        out.push_str("|")
+        out.push_str(tl.name.replace("\n", " ").replace("|", "/"))
+        out.push_str("\n")
+    }
     for g in s.goals {
         out.push_str("G|")
         out.push_u64(g.id)
@@ -990,11 +1176,11 @@ pub fn YearbookState.encode_snapshot(s: YearbookState) -> Vec<u8> {
 
 pub fn YearbookState.decode_snapshot(bytes: [u8]) -> YearbookState {
     let text = std.text.from_utf8_slice(bytes) catch { _ => return YearbookState.new() }
-    if !text.starts_with("P27V4|") && !text.starts_with("P27V3|") && !text.starts_with("P27V2|") { return YearbookState.new() }
+    if !text.starts_with("P27V5|") && !text.starts_with("P27V4|") && !text.starts_with("P27V3|") && !text.starts_with("P27V2|") { return YearbookState.new() }
     let s = YearbookState {}
     let lines = text.lines()
     for line in lines {
-        if line.starts_with("P27V4|") || line.starts_with("P27V3|") || line.starts_with("P27V2|") {
+        if line.starts_with("P27V5|") || line.starts_with("P27V4|") || line.starts_with("P27V3|") || line.starts_with("P27V2|") {
             let hdr = line.split("|")
             if hdr.len() >= 2u64 {
                 let parts = hdr[1u64].split(",")
@@ -1013,6 +1199,18 @@ pub fn YearbookState.decode_snapshot(bytes: [u8]) -> YearbookState {
                 if parts.len() >= 8u64 {
                     s.next_ick_id = std.num.parse_u64(parts[7u64]) ?? 1u64
                 }
+                if parts.len() >= 10u64 {
+                    s.active_tl_id = std.num.parse_u64(parts[8u64]) ?? 0u64
+                    let ntl = std.num.parse_u64(parts[9u64]) ?? 1u64
+                    s.next_tl_id = if ntl < 1u64 { 1u64 } else { ntl }
+                }
+                if parts.len() >= 11u64 {
+                    s.tl_onboard_done = parts[10u64] == "1"
+                }
+            }
+        } else if line.starts_with("T|") {
+            if parse_timelapse_line(line) is .Some(tl) {
+                s.timelapses.push(move tl)
             }
         } else if line.starts_with("C|") {
             let parts = line.split("|")
@@ -1166,4 +1364,71 @@ test "can_log_day and day_lock_message across years" {
     s.today_year = 2028u64
     assert !s.can_log_day(5u64, 10u64)
     assert s.day_lock_message(5u64, 10u64) == "2027 is archived · read-only"
+}
+
+test "multiple timelapses add, rename, select, delete, and round-trip snapshot" {
+    let s = YearbookState.new()
+    assert s.active_tl_id == 0u64
+    assert s.active_tl_name() == "Daily Selfie"
+    assert s.active_tl_front_cam()
+
+    let gym = s.add_timelapse("Gym Progress", false)
+    assert gym == 1u64
+    assert s.active_tl_id == gym
+    assert s.active_tl_name() == "Gym Progress"
+    assert !s.active_tl_front_cam()
+    assert !s.can_log_day(5u64, 10u64)
+    s.today_year = 2027u64
+    s.today_month = 5u64
+    s.today_day = 10u64
+    assert s.can_log_day(5u64, 10u64)
+    assert !s.can_log_day(5u64, 9u64)
+
+    s.rename_timelapse(gym, "Fitness 2027")
+    assert s.active_tl_name() == "Fitness 2027"
+
+    let raw = s.encode_snapshot()
+    let restored = YearbookState.decode_snapshot(raw.view_of())
+    assert restored.timelapses.len() == 1u64
+    assert restored.active_tl_id == 1u64
+    assert restored.next_tl_id == 2u64
+    assert restored.active_tl_name() == "Fitness 2027"
+    assert !restored.active_tl_front_cam()
+
+    restored.delete_timelapse(gym)
+    assert restored.timelapses.len() == 0u64
+    assert restored.active_tl_id == 0u64
+    assert restored.active_tl_name() == "Daily Selfie"
+    assert !restored.tl_onboard_done
+
+    restored.tl_onboard_done = true
+    let raw2 = restored.encode_snapshot()
+    let restored2 = YearbookState.decode_snapshot(raw2.view_of())
+    assert restored2.tl_onboard_done
+
+    let s2 = YearbookState.new()
+    let _ = s2.add_timelapse("Plants", false)
+    let encoded_tls = s2.encode_timelapses()
+    let tls_str = std.text.from_utf8_slice(encoded_tls.view_of()) catch { _ => "" }
+    let s3 = YearbookState.new()
+    s3.apply_timelapses_payload(tls_str)
+    assert s3.timelapses.len() == 1u64
+    assert s3.active_tl_id == 1u64
+    assert s3.next_tl_id == 2u64
+    assert s3.active_tl_name() == "Plants"
+
+    let fake_img = ui.ImageId { raw: 7u32 }
+    let _ = s3.set_photo_single(1u64, 5u64, 10u64, 100u64, 100u64, fake_img)
+    assert s3.photo_for(5u64, 10u64) is .Some(_)
+    assert s3.photo_count() == 1u64
+    assert s3.month_has_photo(5u64)
+    s3.select_timelapse(0u64)
+    assert s3.photo_for(5u64, 10u64) is .None
+    assert s3.photo_count() == 0u64
+    assert !s3.month_has_photo(5u64)
+    assert s3.remove_photo(5u64, 10u64) is .None
+    s3.select_timelapse(1u64)
+    assert s3.photo_for(5u64, 10u64) is .Some(_)
+    assert s3.remove_photo(5u64, 10u64) is .Some(_)
+    assert s3.photo_for(5u64, 10u64) is .None
 }

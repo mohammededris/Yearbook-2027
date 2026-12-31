@@ -80,6 +80,13 @@ public class MainActivity extends Activity {
     private static final int EV_DELETE_MEMORY = 1008;
     private static final int EV_TODAY = 1009;
     private static final int EV_PHOTO_DATES = 1010;
+    private static final int EV_ADD_TIMELAPSE = 1011;
+    private static final int EV_EDIT_TIMELAPSE = 1012;
+    private static final int EV_DELETE_TIMELAPSE = 1013;
+    private static final int EV_TL_ONBOARD_STATE = 1014;
+    private static final int EV_TIMELAPSES_LOADED = 1015;
+    private static final String KEY_TL_ONBOARD_DONE = "tl_onboard_done";
+    private static final String KEY_TIMELAPSES = "custom_timelapses";
 
     private static final String[] MONTH_NAMES = {
         "", "January", "February", "March", "April", "May", "June",
@@ -113,6 +120,7 @@ public class MainActivity extends Activity {
     private static android.content.Context dialogCtx(MainActivity act) {
         return new android.view.ContextThemeWrapper(act, dialogTheme());
     }
+    private int mPendingTlId = 0;
     private int mPendingMonth = 1;
     private int mPendingDay = 1;
     private Uri mPendingCameraUri = null;
@@ -122,9 +130,29 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt("pending_tl_id", mPendingTlId);
+        outState.putInt("pending_month", mPendingMonth);
+        outState.putInt("pending_day", mPendingDay);
+        if (mPendingCameraUri != null) {
+            outState.putString("pending_camera_uri", mPendingCameraUri.toString());
+        }
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         sInstance = new WeakReference<>(this);
+        if (savedInstanceState != null) {
+            mPendingTlId = savedInstanceState.getInt("pending_tl_id", 0);
+            mPendingMonth = savedInstanceState.getInt("pending_month", 1);
+            mPendingDay = savedInstanceState.getInt("pending_day", 1);
+            String savedUri = savedInstanceState.getString("pending_camera_uri");
+            if (savedUri != null && !savedUri.isEmpty()) {
+                mPendingCameraUri = Uri.parse(savedUri);
+            }
+        }
 
         Window win = getWindow();
         win.setStatusBarColor(Color.parseColor("#F2F4F7"));
@@ -141,8 +169,17 @@ public class MainActivity extends Activity {
         // Schedule initial sync once BloodView is attached/laid out.
         mView.post(() -> {
             postTodayDate();
+            boolean obDone = getSharedPreferences("yearbook2027", MODE_PRIVATE)
+                .getBoolean(KEY_TL_ONBOARD_DONE, false);
+            mView.postEvent(EV_TL_ONBOARD_STATE, new byte[] { (byte) (obDone ? 1 : 0) });
+            String savedTls = getSharedPreferences("yearbook2027", MODE_PRIVATE)
+                .getString(KEY_TIMELAPSES, "");
+            if (savedTls != null && !savedTls.isEmpty()) {
+                mView.postEvent(EV_TIMELAPSES_LOADED, savedTls.getBytes(StandardCharsets.UTF_8));
+            } else {
+                new Thread(() -> loadPhotoDates(0), "yearbook-photo-dates").start();
+            }
             new Thread(this::loadSavedSettings, "yearbook-settings").start();
-            new Thread(this::loadPhotoDates, "yearbook-photo-dates").start();
         });
 
         // Ensure daily selfie reminders are scheduled (default: 3 times a day).
@@ -169,7 +206,7 @@ public class MainActivity extends Activity {
         }
         int m = cal.get(java.util.Calendar.MONTH) + 1;
         int d = cal.get(java.util.Calendar.DAY_OF_MONTH);
-        mView.postDelayed(() -> openPhotoPicker(m, d), 250);
+        mView.postDelayed(() -> openPhotoPicker(0, m, d, true, "Daily Selfie"), 250);
     }
 
     private void maybeRequestNotificationPermissionOnce() {
@@ -648,21 +685,24 @@ public class MainActivity extends Activity {
         });
     }
 
-    public static void openPhotoPicker(int month, int day) {
+    public static void openPhotoPicker(int tlId, int month, int day, boolean frontCam, String tlName) {
         MainActivity act = sInstance.get();
         if (act == null) return;
         act.runOnUiThread(() -> {
+            act.mPendingTlId = tlId;
             act.mPendingMonth = month;
             act.mPendingDay = day;
+            String camLabel = frontCam ? "Take selfie (front camera)" : "Take photo (rear camera)";
             CharSequence[] options = new CharSequence[] {
-                "Take selfie (front camera)",
+                camLabel,
                 "Choose from gallery"
             };
+            String safeName = (tlName == null || tlName.isEmpty()) ? "Daily Selfie" : tlName;
             new AlertDialog.Builder(dialogCtx(act))
-                .setTitle("Daily selfie · " + MONTH_SHORT[Math.max(1, Math.min(12, month))] + " " + day)
+                .setTitle(safeName + " · " + MONTH_SHORT[Math.max(1, Math.min(12, month))] + " " + day)
                 .setItems(options, (dialog, which) -> {
                     if (which == 0) {
-                        act.launchFrontCamera();
+                        act.launchCamera(frontCam);
                     } else {
                         act.launchGallery();
                     }
@@ -672,11 +712,17 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void launchFrontCamera() {
+    private void launchCamera(boolean frontCam) {
         Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-        cam.putExtra("android.intent.extras.CAMERA_FACING", 1);
-        cam.putExtra("android.intent.extras.LENS_FACING_FRONT", 1);
-        cam.putExtra("android.intent.extra.USE_FRONT_CAMERA", true);
+        if (frontCam) {
+            cam.putExtra("android.intent.extras.CAMERA_FACING", 1);
+            cam.putExtra("android.intent.extras.LENS_FACING_FRONT", 1);
+            cam.putExtra("android.intent.extra.USE_FRONT_CAMERA", true);
+        } else {
+            cam.putExtra("android.intent.extras.CAMERA_FACING", 0);
+            cam.putExtra("android.intent.extras.LENS_FACING_FRONT", 0);
+            cam.putExtra("android.intent.extra.USE_FRONT_CAMERA", false);
+        }
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 ContentValues cv = new ContentValues();
@@ -713,21 +759,82 @@ public class MainActivity extends Activity {
         startActivityForResult(Intent.createChooser(intent, "Choose from gallery"), REQ_PICK_PHOTO);
     }
 
-    public static void deletePhoto(int month, int day) {
+    public static void deletePhoto(int tlId, int month, int day) {
         MainActivity act = sInstance.get();
         if (act == null) return;
-        File full = act.selfieFullFile(month, day);
-        File thumb = act.selfieThumbFile(month, day);
-        File legacy = act.photoFile(month, day);
+        File full = act.tlFullFile(tlId, month, day);
+        File thumb = act.tlThumbFile(tlId, month, day);
         if (full.exists()) { //noinspection ResultOfMethodCallIgnored
             full.delete();
         }
         if (thumb.exists()) { //noinspection ResultOfMethodCallIgnored
             thumb.delete();
         }
-        if (legacy.exists()) { //noinspection ResultOfMethodCallIgnored
-            legacy.delete();
+        if (tlId <= 0) {
+            File legacy = act.photoFile(month, day);
+            if (legacy.exists()) { //noinspection ResultOfMethodCallIgnored
+                legacy.delete();
+            }
         }
+    }
+
+    public static void setTlOnboardDone(boolean done) {
+        MainActivity act = sInstance.get();
+        if (act == null) return;
+        act.getSharedPreferences("yearbook2027", MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_TL_ONBOARD_DONE, done)
+            .apply();
+    }
+
+    public static void saveTimelapses(String data) {
+        MainActivity act = sInstance.get();
+        if (act == null) return;
+        act.getSharedPreferences("yearbook2027", MODE_PRIVATE)
+            .edit()
+            .putString(KEY_TIMELAPSES, data == null ? "" : data)
+            .apply();
+    }
+
+    public static void openTimelapseDialog() {
+        openTextDialog("New Timelapse", "e.g. Gym Progress, Plant Growth...", "Create", "", text -> {
+            MainActivity act = sInstance.get();
+            if (act == null || act.mView == null) return;
+            act.mView.postEvent(EV_ADD_TIMELAPSE, text.getBytes(StandardCharsets.UTF_8));
+        });
+    }
+
+    public static void openEditTimelapseDialog(int tlId, String currentName) {
+        openTextDialog("Rename Timelapse", "Timelapse name", "Save", currentName, text -> {
+            MainActivity act = sInstance.get();
+            if (act == null || act.mView == null) return;
+            byte[] tb = text.getBytes(StandardCharsets.UTF_8);
+            byte[] payload = new byte[2 + tb.length];
+            payload[0] = (byte) (tlId & 0xFF);
+            payload[1] = (byte) ((tlId >> 8) & 0xFF);
+            System.arraycopy(tb, 0, payload, 2, tb.length);
+            act.mView.postEvent(EV_EDIT_TIMELAPSE, payload);
+        });
+    }
+
+    public static void confirmDeleteTimelapse(int tlId, String name) {
+        MainActivity act = sInstance.get();
+        if (act == null || act.mView == null) return;
+        act.runOnUiThread(() -> new AlertDialog.Builder(dialogCtx(act))
+            .setTitle("Delete timelapse?")
+            .setMessage("Delete \"" + name + "\" and all its saved photos?")
+            .setPositiveButton("Delete", (d, w) -> {
+                if (tlId > 0) {
+                    final File tlDir = new File(new File(act.getFilesDir(), "timelapses"), String.valueOf(tlId));
+                    new Thread(() -> act.deleteDirRecursive(tlDir), "yearbook-tl-delete").start();
+                }
+                byte[] payload = new byte[] { (byte) (tlId & 0xFF), (byte) ((tlId >> 8) & 0xFF) };
+                if (act.mView != null) {
+                    act.mView.postEvent(EV_DELETE_TIMELAPSE, payload);
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show());
     }
 
     private static void putLongLe(byte[] dst, int offset, long val) {
@@ -866,18 +973,60 @@ public class MainActivity extends Activity {
         return dir;
     }
 
-    private File selfieFullFile(int month, int day) {
-        return new File(selfieFullDir(), String.format(Locale.US, "2027-%02d-%02d.jpg", month, day));
+    private File tlRootDir(int tlId) {
+        File base = new File(getFilesDir(), "timelapses");
+        File dir = new File(base, String.valueOf(tlId));
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
     }
 
-    private File selfieThumbFile(int month, int day) {
-        return new File(selfieThumbDir(), String.format(Locale.US, "2027-%02d-%02d.jpg", month, day));
+    private File tlFullDir(int tlId) {
+        if (tlId <= 0) return selfieFullDir();
+        File dir = new File(tlRootDir(tlId), "full");
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
     }
 
-    private List<File> listAllSelfieFullFiles(int monthFilter) {
+    private File tlThumbDir(int tlId) {
+        if (tlId <= 0) return selfieThumbDir();
+        File dir = new File(tlRootDir(tlId), "thumb");
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    private File tlFullFile(int tlId, int month, int day) {
+        return new File(tlFullDir(tlId), String.format(Locale.US, "2027-%02d-%02d.jpg", month, day));
+    }
+
+    private File tlThumbFile(int tlId, int month, int day) {
+        return new File(tlThumbDir(tlId), String.format(Locale.US, "2027-%02d-%02d.jpg", month, day));
+    }
+
+    private void deleteDirRecursive(File f) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory()) {
+            File[] children = f.listFiles();
+            if (children != null) {
+                for (File c : children) deleteDirRecursive(c);
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        f.delete();
+    }
+
+    private List<File> listAllPhotoFullFiles(int tlId, int monthFilter) {
         List<File> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        File[] fulls = selfieFullDir().listFiles();
+        File[] fulls = tlFullDir(tlId).listFiles();
         if (fulls != null) {
             for (File f : fulls) {
                 if (matchesSelfieName(f.getName(), monthFilter)) {
@@ -886,11 +1035,13 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        File[] legacy = photoDir().listFiles();
-        if (legacy != null) {
-            for (File f : legacy) {
-                if (matchesSelfieName(f.getName(), monthFilter) && !seen.contains(f.getName())) {
-                    out.add(f);
+        if (tlId <= 0) {
+            File[] legacy = photoDir().listFiles();
+            if (legacy != null) {
+                for (File f : legacy) {
+                    if (matchesSelfieName(f.getName(), monthFilter) && !seen.contains(f.getName())) {
+                        out.add(f);
+                    }
                 }
             }
         }
@@ -916,18 +1067,19 @@ public class MainActivity extends Activity {
             if (requestCode == REQ_TAKE_PHOTO) cleanupPendingCameraUri();
             return;
         }
+        final int tlId = mPendingTlId;
         final int month = mPendingMonth;
         final int day = mPendingDay;
         if (requestCode == REQ_PICK_PHOTO && data != null) {
             Uri uri = data.getData();
             if (uri == null) return;
-            new Thread(() -> handlePickedUri(uri, month, day), "yearbook-photo-import").start();
+            new Thread(() -> handlePickedUri(uri, tlId, month, day), "yearbook-photo-import").start();
         } else if (requestCode == REQ_TAKE_PHOTO) {
             if (mPendingCameraUri != null) {
                 final Uri camUri = mPendingCameraUri;
                 mPendingCameraUri = null;
                 new Thread(() -> {
-                    handlePickedUri(camUri, month, day);
+                    handlePickedUri(camUri, tlId, month, day);
                     try {
                         getContentResolver().delete(camUri, null, null);
                     } catch (Throwable ignored) {
@@ -937,29 +1089,29 @@ public class MainActivity extends Activity {
                 Object obj = data.getExtras().get("data");
                 if (obj instanceof Bitmap) {
                     Bitmap bmp = (Bitmap) obj;
-                    new Thread(() -> handleCapturedBitmap(bmp, month, day), "yearbook-photo-capture").start();
+                    new Thread(() -> handleCapturedBitmap(bmp, tlId, month, day), "yearbook-photo-capture").start();
                 }
             }
         }
     }
 
-    private void saveSelfieDual(Bitmap raw, int month, int day) {
+    private void saveSelfieDual(Bitmap raw, int tlId, int month, int day) {
         Bitmap full = scaleDown(raw, FULL_MAX, FULL_MAX);
         Bitmap thumb = scaleDown(full, MAX_W, MAX_H);
         boolean ok = false;
-        try (FileOutputStream fosFull = new FileOutputStream(selfieFullFile(month, day));
-             FileOutputStream fosThumb = new FileOutputStream(selfieThumbFile(month, day))) {
+        try (FileOutputStream fosFull = new FileOutputStream(tlFullFile(tlId, month, day));
+             FileOutputStream fosThumb = new FileOutputStream(tlThumbFile(tlId, month, day))) {
             ok = full.compress(Bitmap.CompressFormat.JPEG, 86, fosFull)
                 && thumb.compress(Bitmap.CompressFormat.JPEG, 82, fosThumb);
         } catch (Throwable e) {
             ok = false;
         }
         if (ok) {
-            postBitmapToBlood(month, day, thumb);
+            postBitmapToBlood(tlId, month, day, thumb);
         } else {
             runOnUiThread(() -> {
                 if (!isFinishing() && !isDestroyed()) {
-                    Toast.makeText(this, "Could not save selfie to storage", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, "Could not save photo to storage", Toast.LENGTH_LONG).show();
                 }
             });
         }
@@ -967,14 +1119,14 @@ public class MainActivity extends Activity {
         if (full != raw) full.recycle();
     }
 
-    private void handleCapturedBitmap(Bitmap raw, int month, int day) {
+    private void handleCapturedBitmap(Bitmap raw, int tlId, int month, int day) {
         try {
-            saveSelfieDual(raw, month, day);
+            saveSelfieDual(raw, tlId, month, day);
         } catch (Throwable ignored) {
         }
     }
 
-    private void handlePickedUri(Uri uri, int month, int day) {
+    private void handlePickedUri(Uri uri, int tlId, int month, int day) {
         try {
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
@@ -1000,7 +1152,7 @@ public class MainActivity extends Activity {
             if (decoded == null) return;
 
             Bitmap oriented = applyExifOrientation(uri, decoded);
-            saveSelfieDual(oriented, month, day);
+            saveSelfieDual(oriented, tlId, month, day);
             if (oriented != decoded) oriented.recycle();
             decoded.recycle();
         } catch (Throwable e) {
@@ -1034,13 +1186,23 @@ public class MainActivity extends Activity {
         return Bitmap.createBitmap(src, 0, 0, src.getWidth(), src.getHeight(), m, true);
     }
 
-    private void loadPhotoDates() {
+    public static void requestPhotoDates(int tlId) {
+        MainActivity act = sInstance.get();
+        if (act == null || act.mView == null) return;
+        new Thread(() -> act.loadPhotoDates(tlId), "yearbook-photo-dates").start();
+    }
+
+    private void loadPhotoDates(int tlId) {
         if (mView == null) return;
         Set<Integer> keys = new HashSet<>();
-        collectPhotoDates(selfieThumbDir(), keys);
-        collectPhotoDates(photoDir(), keys);
-        byte[] payload = new byte[keys.size() * 2];
-        int idx = 0;
+        collectPhotoDates(tlThumbDir(tlId), keys);
+        if (tlId <= 0) {
+            collectPhotoDates(photoDir(), keys);
+        }
+        byte[] payload = new byte[2 + keys.size() * 2];
+        payload[0] = (byte) (tlId & 0xFF);
+        payload[1] = (byte) ((tlId >> 8) & 0xFF);
+        int idx = 2;
         for (int key : keys) {
             payload[idx++] = (byte) ((key / 100) & 0xFF);
             payload[idx++] = (byte) ((key % 100) & 0xFF);
@@ -1063,18 +1225,18 @@ public class MainActivity extends Activity {
         }
     }
 
-    public static void requestPhoto(int month, int day) {
+    public static void requestPhoto(int tlId, int month, int day) {
         MainActivity act = sInstance.get();
         if (act == null || act.mView == null) return;
         new Thread(() -> {
-            File thumb = act.selfieThumbFile(month, day);
-            if (!act.loadThumbFile(thumb)) {
-                act.loadThumbFile(act.photoFile(month, day));
+            File thumb = act.tlThumbFile(tlId, month, day);
+            if (!act.loadThumbFile(tlId, thumb) && tlId <= 0) {
+                act.loadThumbFile(tlId, act.photoFile(month, day));
             }
         }, "yearbook-photo-load").start();
     }
 
-    private boolean loadThumbFile(File f) {
+    private boolean loadThumbFile(int tlId, File f) {
         String name = f.getName();
         if (!matchesSelfieName(name, 0)) return false;
         try {
@@ -1084,7 +1246,7 @@ public class MainActivity extends Activity {
             if (bmp == null) return false;
             Bitmap scaled = scaleDown(bmp, MAX_W, MAX_H);
             if (scaled != bmp) bmp.recycle();
-            postBitmapToBlood(month, day, scaled);
+            postBitmapToBlood(tlId, month, day, scaled);
             scaled.recycle();
             return true;
         } catch (Throwable ignored) {
@@ -1102,13 +1264,14 @@ public class MainActivity extends Activity {
 
     // ── Year-End & Monthly Selfie Video Exporter (MediaCodec H.264 MP4) ───────
 
-    public static void openVideoExportDialog(int monthFilter) {
+    public static void openVideoExportDialog(int tlId, int monthFilter, String tlName) {
         MainActivity act = sInstance.get();
         if (act == null) return;
-        final List<File> frames = act.listAllSelfieFullFiles(monthFilter);
+        final String safeName = (tlName == null || tlName.trim().isEmpty()) ? "Daily Selfie" : tlName.trim();
+        final List<File> frames = act.listAllPhotoFullFiles(tlId, monthFilter);
         if (frames.isEmpty()) {
             act.runOnUiThread(() -> Toast.makeText(act,
-                "No selfies saved yet. Take a daily selfie first.",
+                "No photos saved in " + safeName + " yet.",
                 Toast.LENGTH_LONG).show());
             return;
         }
@@ -1122,8 +1285,9 @@ public class MainActivity extends Activity {
             box.setOrientation(LinearLayout.VERTICAL);
             box.setPadding(padH, padV, padH, padV);
 
+            String unit = (tlId <= 0) ? "selfie" : "photo";
             TextView info = new TextView(dctx);
-            info.setText(frames.size() + " selfie" + (frames.size() == 1 ? "" : "s") + " ready to render");
+            info.setText(frames.size() + " " + unit + (frames.size() == 1 ? "" : "s") + " ready to render");
             info.setPadding(0, 0, 0, Math.round(10 * density));
             box.addView(info);
 
@@ -1157,7 +1321,7 @@ public class MainActivity extends Activity {
             titleBox.setChecked(true);
             box.addView(titleBox);
 
-            String title = monthFilter > 0 ? (MONTH_NAMES[monthFilter] + " Selfie Reel") : "2027 Selfie Video";
+            String title = monthFilter > 0 ? (MONTH_NAMES[monthFilter] + " · " + safeName) : (safeName + " Video");
             new AlertDialog.Builder(dctx)
                 .setTitle(title)
                 .setView(box)
@@ -1166,14 +1330,14 @@ public class MainActivity extends Activity {
                     int fps = fpsVals[speedSpinner.getSelectedItemPosition()];
                     boolean stamp = stampBox.isChecked();
                     boolean titleCard = titleBox.isChecked();
-                    act.startVideoExport(frames, monthFilter, vertical, fps, stamp, titleCard);
+                    act.startVideoExport(frames, tlId, safeName, monthFilter, vertical, fps, stamp, titleCard);
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
         });
     }
 
-    private void startVideoExport(List<File> frames, int monthFilter, boolean vertical, int fps, boolean stampDate, boolean includeTitle) {
+    private void startVideoExport(List<File> frames, int tlId, String tlName, int monthFilter, boolean vertical, int fps, boolean stampDate, boolean includeTitle) {
         final AlertDialog prog = new AlertDialog.Builder(dialogCtx(this))
             .setTitle("Rendering video...")
             .setMessage("Encoding " + frames.size() + " frames (" + (vertical ? "9:16" : "1:1") + ")...")
@@ -1214,16 +1378,24 @@ public class MainActivity extends Activity {
                 textP.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
 
                 if (includeTitle) {
-                    String titleTxt = monthFilter > 0 ? (MONTH_NAMES[monthFilter].toUpperCase(Locale.US) + " 2027") : "MY 2027";
+                    String titleTxt = tlId <= 0
+                        ? (monthFilter > 0 ? (MONTH_NAMES[monthFilter].toUpperCase(Locale.US) + " 2027") : "MY 2027")
+                        : tlName.toUpperCase(Locale.US);
+                    String subUnit = tlId <= 0 ? "daily selfies" : "photos";
                     for (int k = 0; k < fps; k++) {
                         Canvas c = inputSurface.lockCanvas(null);
                         c.drawColor(Color.parseColor("#0D1117"));
                         textP.setTextAlign(Paint.Align.CENTER);
-                        textP.setTextSize(vertical ? 104f : 92f);
+                        float titleSize = vertical ? 104f : 92f;
+                        textP.setTextSize(titleSize);
+                        while (titleSize > 36f && textP.measureText(titleTxt) > W - 120f) {
+                            titleSize -= 4f;
+                            textP.setTextSize(titleSize);
+                        }
                         c.drawText(titleTxt, W / 2f, H / 2f - 10f, textP);
                         textP.setTextSize(38f);
                         textP.setColor(Color.parseColor("#9AA5B1"));
-                        c.drawText(frames.size() + " daily selfies", W / 2f, H / 2f + 56f, textP);
+                        c.drawText(frames.size() + " " + subUnit, W / 2f, H / 2f + 56f, textP);
                         textP.setColor(Color.WHITE);
                         textP.setTextAlign(Paint.Align.LEFT);
                         inputSurface.unlockCanvasAndPost(c);
@@ -1275,9 +1447,13 @@ public class MainActivity extends Activity {
                 if (inputSurface != null) { inputSurface.release(); inputSurface = null; }
 
                 String suffix = vertical ? "9x16" : "1x1";
+                String safeSlug = tlName.replaceAll("[^A-Za-z0-9]+", "_").replaceAll("^_+|_+$", "");
+                String safePrefix = tlId <= 0
+                    ? "Yearbook2027"
+                    : ("Yearbook2027_" + (safeSlug.isEmpty() ? ("TL" + tlId) : safeSlug));
                 String outName = (monthFilter > 0
-                    ? String.format(Locale.US, "Yearbook2027_%s_%s_%d.mp4", MONTH_SHORT[monthFilter], suffix, System.currentTimeMillis())
-                    : String.format(Locale.US, "Yearbook2027_Year_%s_%d.mp4", suffix, System.currentTimeMillis()));
+                    ? String.format(Locale.US, "%s_%s_%s_%d.mp4", safePrefix, MONTH_SHORT[monthFilter], suffix, System.currentTimeMillis())
+                    : String.format(Locale.US, "%s_Year_%s_%d.mp4", safePrefix, suffix, System.currentTimeMillis()));
                 Uri videoUri = saveMp4ToGallery(tmpMp4, outName);
                 //noinspection ResultOfMethodCallIgnored
                 tmpMp4.delete();
@@ -1419,7 +1595,7 @@ public class MainActivity extends Activity {
         return argb;
     }
 
-    private void postBitmapToBlood(int month, int day, Bitmap bmp) {
+    private void postBitmapToBlood(int tlId, int month, int day, Bitmap bmp) {
         if (mView == null) return;
         int w = bmp.getWidth();
         int h = bmp.getHeight();
@@ -1427,14 +1603,16 @@ public class MainActivity extends Activity {
         bmp.copyPixelsToBuffer(pxBuf);
         byte[] rgba = pxBuf.array();
 
-        byte[] payload = new byte[6 + rgba.length];
-        payload[0] = (byte) (month & 0xFF);
-        payload[1] = (byte) (day & 0xFF);
-        payload[2] = (byte) (w & 0xFF);
-        payload[3] = (byte) ((w >> 8) & 0xFF);
-        payload[4] = (byte) (h & 0xFF);
-        payload[5] = (byte) ((h >> 8) & 0xFF);
-        System.arraycopy(rgba, 0, payload, 6, rgba.length);
+        byte[] payload = new byte[8 + rgba.length];
+        payload[0] = (byte) (tlId & 0xFF);
+        payload[1] = (byte) ((tlId >> 8) & 0xFF);
+        payload[2] = (byte) (month & 0xFF);
+        payload[3] = (byte) (day & 0xFF);
+        payload[4] = (byte) (w & 0xFF);
+        payload[5] = (byte) ((w >> 8) & 0xFF);
+        payload[6] = (byte) (h & 0xFF);
+        payload[7] = (byte) ((h >> 8) & 0xFF);
+        System.arraycopy(rgba, 0, payload, 8, rgba.length);
         mView.postEvent(EV_PHOTO_LOADED, payload);
     }
 }

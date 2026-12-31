@@ -6,9 +6,15 @@ extern service Bridge {
 }
 
 extern service PhotoBridge {
-    fn open_picker(month: u32, day: u32) = "yearbook_open_photo_picker"
-    fn request_photo(month: u32, day: u32) = "yearbook_request_photo"
-    fn delete_photo(month: u32, day: u32) = "yearbook_delete_photo"
+    fn open_picker(tl_id: u32, month: u32, day: u32, front_cam: u32, name: [u8]) = "yearbook_open_photo_picker"
+    fn request_photo(tl_id: u32, month: u32, day: u32) = "yearbook_request_photo"
+    fn request_photo_dates(tl_id: u32) = "yearbook_request_photo_dates"
+    fn delete_photo(tl_id: u32, month: u32, day: u32) = "yearbook_delete_photo"
+    fn open_timelapse_dialog() = "yearbook_open_timelapse_dialog"
+    fn open_edit_timelapse_dialog(tl_id: u32, name: [u8]) = "yearbook_open_edit_timelapse_dialog"
+    fn confirm_delete_timelapse(tl_id: u32, name: [u8]) = "yearbook_confirm_delete_timelapse"
+    fn set_tl_onboard_done(done: u32) = "yearbook_set_tl_onboard_done"
+    fn save_timelapses(data: [u8]) = "yearbook_save_timelapses"
     fn open_goal_dialog(is_ick: u32, prefill: [u8]) = "yearbook_open_goal_dialog"
     fn open_edit_goal_dialog(is_ick: u32, id: u64, title: [u8]) = "yearbook_open_edit_goal_dialog"
     fn confirm_delete_goal(is_ick: u32, id: u64, title: [u8]) = "yearbook_confirm_delete_goal"
@@ -16,7 +22,7 @@ extern service PhotoBridge {
     fn open_memory_dialog(title: [u8], month: u32, day: u32, mood: u32, prefill: [u8]) = "yearbook_open_memory_dialog"
     fn confirm_delete_memory(month: u32, day: u32, label: [u8]) = "yearbook_confirm_delete_memory"
     fn set_theme(dark: u32) = "yearbook_set_theme"
-    fn export_video(month_filter: u32) = "yearbook_export_video"
+    fn export_video(tl_id: u32, month_filter: u32, name: [u8]) = "yearbook_export_video"
 }
 
 @derive(Copy, Eq)
@@ -52,6 +58,15 @@ pub enum Msg {
     QuickSaveMemory(u64)
     PickPhoto
     RemovePhoto
+    SelectTimelapse(u64)
+    OpenAddTimelapse
+    RenameTimelapse(u64)
+    DeleteTimelapse(u64)
+    OnboardNext
+    OnboardBack
+    OnboardSkip
+    OnboardReplay
+    OnboardPreset(u64)
     ExportYearVideo
     ExportMonthVideo
     OpenAddGoal
@@ -202,6 +217,100 @@ fn draw_tab_bar(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
     }
 }
 
+fn preset_timelapse_name(idx: u64) -> str {
+    match idx {
+        0u64 => "Gym Progress"
+        1u64 => "Plant Growth"
+        _ => "Desk Setup"
+    }
+}
+
+fn draw_tl_onboarding_banner(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
+    if s.tl_onboard_done { return }
+    let card_st = v.style(ui.Style {
+        bg: .Some(p.accent_soft)
+        border_w: 1.5
+        border: .Some(p.accent)
+        radius: 16.0
+        corners: .Squircle
+        pad: ui.Insets.all(14.0)
+    })
+    let eyebrow_st = v.style(ui.Style { color: .Some(p.accent), font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD) })
+    let title_st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
+    let body_st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let primary_btn = v.style(ui.Style {
+        bg: .Some(p.accent)
+        color: .Some(p.on_accent)
+        radius: 10.0
+        pad: pad_hv(12.0, 9.0)
+        text_align: .Some(.Center)
+        font: cfont(12.0, ui.FACE_SEMIBOLD)
+    })
+    let ghost_btn = v.style(ui.Style {
+        bg: .Some(p.surface)
+        border_w: 1.0
+        border: .Some(p.border)
+        color: .Some(p.text)
+        radius: 10.0
+        pad: pad_hv(12.0, 9.0)
+        text_align: .Some(.Center)
+        font: cfont(12.0, ui.FACE_SEMIBOLD)
+    })
+
+    if s.tl_onboard_step == 0u64 {
+        v.col("tl_ob_card", ui.Box { w: .Fill, gap: 8.0, style: card_st }) { mut v =>
+            v.row("tl_ob_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                v.text("tl_ob_eye", "NEW FEATURE · TIMELAPSES", eyebrow_st)
+                v.space()
+                v.text("tl_ob_step", "1 / 3", eyebrow_st)
+            }
+            v.text("tl_ob_hd", "Start multiple 2027 timelapses", title_st)
+            v.text("tl_ob_bd", "Keep Daily Selfie as your main front-camera streak, and add custom timelapses for anything else you want to track.", body_st)
+            v.row("tl_ob_btns", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                v.button_box("tl_ob_go", "Show me ›", .Fill, .Hug, primary_btn, .OnboardNext)
+                v.button_box("tl_ob_skip", "Skip", .Hug, .Hug, ghost_btn, .OnboardSkip)
+            }
+        }
+    } else if s.tl_onboard_step == 1u64 {
+        v.col("tl_ob_card", ui.Box { w: .Fill, gap: 8.0, style: card_st }) { mut v =>
+            v.row("tl_ob_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                v.text("tl_ob_eye", "STEP 2 · CREATE ONE", eyebrow_st)
+                v.space()
+                v.text("tl_ob_step", "2 / 3", eyebrow_st)
+            }
+            v.text("tl_ob_hd", "Pick a starter or name your own", title_st)
+            v.text("tl_ob_bd", "Each timelapse gets its own daily photos, rear camera default, and separate MP4 export.", body_st)
+            v.row("tl_ob_p1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                v.button_box("tl_ob_pre0", "Gym Progress", .Fill, .Hug, ghost_btn, .OnboardPreset(0u64))
+                v.button_box("tl_ob_pre1", "Plant Growth", .Fill, .Hug, ghost_btn, .OnboardPreset(1u64))
+            }
+            v.row("tl_ob_p2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                v.button_box("tl_ob_pre2", "Desk Setup", .Fill, .Hug, ghost_btn, .OnboardPreset(2u64))
+                v.button_box("tl_ob_cust", "Custom name...", .Fill, .Hug, primary_btn, .OpenAddTimelapse)
+            }
+            v.row("tl_ob_nav", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                v.button_box("tl_ob_back", "‹ Back", .Hug, .Hug, ghost_btn, .OnboardBack)
+                v.space()
+                v.button_box("tl_ob_skip", "Skip", .Hug, .Hug, ghost_btn, .OnboardSkip)
+            }
+        }
+    } else {
+        let name = s.active_tl_name()
+        v.col("tl_ob_card", ui.Box { w: .Fill, gap: 8.0, style: card_st }) { mut v =>
+            v.row("tl_ob_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                v.text("tl_ob_eye", "READY TO GO", eyebrow_st)
+                v.space()
+                v.text("tl_ob_step", "3 / 3", eyebrow_st)
+            }
+            v.text("tl_ob_hd", "All set! \"${name}\" is ready", title_st)
+            v.text("tl_ob_bd", "Switch between Daily Selfie and your custom timelapses anytime above. Add one photo each day, then tap Export to render an MP4.", body_st)
+            v.row("tl_ob_btns", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                v.button_box("tl_ob_done", "Got it", .Fill, .Hug, primary_btn, .OnboardSkip)
+            }
+        }
+    }
+}
+
 fn draw_month_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
     let card = v.style(ui.Style {
         bg: .Some(p.surface)
@@ -302,6 +411,9 @@ fn draw_month_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
     let holidays = s.active_holidays()
 
     v.col("month_wrap", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+        if !s.tl_onboard_done && s.tl_onboard_step == 0u64 {
+            draw_tl_onboarding_banner(s, mut v, p)
+        }
         v.row("month_nav", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
             v.button_box("prev_m", "‹", .Fixed(40.0), .Hug, if at_first_m { nav_btn_dim } else { nav_btn }, .PrevMonth)
             v.button_box("m_picker_tgl", "${month_name(m)} ${picker_arrow}", .Fill, .Hug, month_picker_btn, .ToggleMonthPicker)
@@ -521,9 +633,10 @@ fn draw_month_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
                 }
             }
             let can_log = s.can_log_day(s.sel_month, s.sel_day)
+            let ph_label = if s.has_photo(s.sel_month, s.sel_day) { "Replace photo" } else if s.active_tl_id == 0u64 { "+ Daily photo" } else { "+ Add photo" }
             if can_log {
                 v.row("sel_actions", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                    v.button_box("pick_ph_m", if s.has_photo(s.sel_month, s.sel_day) { "Replace photo" } else { "+ Daily photo" }, .Fill, .Hug, primary_btn, .PickPhoto)
+                    v.button_box("pick_ph_m", ph_label, .Fill, .Hug, primary_btn, .PickPhoto)
                     v.button_box("open_mem", if s.has_memory(s.sel_month, s.sel_day) { "Edit memory" } else { "Log memory" }, .Fill, .Hug, secondary_btn, .OpenMemoryLog)
                 }
             } else {
@@ -822,6 +935,9 @@ fn draw_memories_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
     let has_cur_photo = s.has_photo(s.sel_month, s.sel_day)
     let has_cur_mem = s.has_memory(s.sel_month, s.sel_day)
     let can_log_cur = s.can_log_day(s.sel_month, s.sel_day)
+    let tl_id = s.active_tl_id
+    let tl_name = s.active_tl_name()
+    let is_main_tl = tl_id == 0u64
     let lock_st = v.style(ui.Style {
         bg: .Some(p.subtle)
         color: .Some(p.muted)
@@ -829,23 +945,103 @@ fn draw_memories_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
         pad: pad_hv(10.0, 8.0)
         font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
     })
+    let chip_active = v.style(ui.Style {
+        bg: .Some(p.accent)
+        color: .Some(p.on_accent)
+        radius: 9.0
+        pad: pad_hv(10.0, 7.0)
+        text_align: .Some(.Center)
+        font: cfont(12.0, ui.FACE_SEMIBOLD)
+    })
+    let chip_idle = v.style(ui.Style {
+        bg: .Some(p.bg)
+        border_w: 1.0
+        border: .Some(p.border)
+        color: .Some(p.text)
+        radius: 9.0
+        pad: pad_hv(10.0, 7.0)
+        text_align: .Some(.Center)
+        font: cfont(12.0, ui.FACE_REGULAR)
+    })
+    let chip_add = v.style(ui.Style {
+        bg: .Some(p.accent_soft)
+        color: .Some(p.accent)
+        radius: 9.0
+        pad: pad_hv(10.0, 7.0)
+        text_align: .Some(.Center)
+        font: cfont(12.0, ui.FACE_SEMIBOLD)
+    })
 
     let photo_total = s.photo_count()
+    let kind_lbl = if is_main_tl { "Main · Front cam" } else { "Custom · Rear cam" }
+    let empty_msg = if is_main_tl {
+        "Take one selfie a day for your 2027 timelapse video."
+    } else {
+        "Add one photo a day to build your ${tl_name} timelapse."
+    }
+    let add_photo_lbl = if has_cur_photo {
+        if is_main_tl { "Replace selfie" } else { "Replace photo" }
+    } else {
+        if is_main_tl { "+ Take daily selfie" } else { "+ Add photo" }
+    }
     v.col("mem_wrap", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+        if !s.tl_onboard_done {
+            draw_tl_onboarding_banner(s, mut v, p)
+        }
+        v.col("tl_card", ui.Box { w: .Fill, gap: 8.0, style: card }) { mut v =>
+            v.row("tl_hdr", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                v.text("tl_hd", "Timelapses", title_st)
+                v.space()
+                if s.tl_onboard_done {
+                    v.button_box("tl_guide", "Guide", .Hug, .Hug, btn_st, .OnboardReplay)
+                }
+                v.button_box("tl_add", "+ New", .Hug, .Hug, chip_add, .OpenAddTimelapse)
+            }
+            v.row("tl_row_0", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                v.button_box("tl_chip_0", "Daily Selfie", .Fill, .Hug, if is_main_tl { chip_active } else { chip_idle }, .SelectTimelapse(0u64))
+                if s.timelapses.len() > 0u64 {
+                    let t0 = s.timelapses[0u64]
+                    v.button_box("tl_chip_${t0.id}", t0.name, .Fill, .Hug, if tl_id == t0.id { chip_active } else { chip_idle }, .SelectTimelapse(t0.id))
+                }
+            }
+            let ti: u64 = 1u64
+            while ti < s.timelapses.len() {
+                let ta = s.timelapses[ti]
+                v.row("tl_row_${ti}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                    v.button_box("tl_chip_${ta.id}", ta.name, .Fill, .Hug, if tl_id == ta.id { chip_active } else { chip_idle }, .SelectTimelapse(ta.id))
+                    if ti + 1u64 < s.timelapses.len() {
+                        let tb = s.timelapses[ti + 1u64]
+                        v.button_box("tl_chip_${tb.id}", tb.name, .Fill, .Hug, if tl_id == tb.id { chip_active } else { chip_idle }, .SelectTimelapse(tb.id))
+                    }
+                }
+                ti += 2u64
+            }
+            if !is_main_tl {
+                v.row("tl_manage", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                    v.text("tl_kind", kind_lbl, muted)
+                    v.space()
+                    v.button_box("tl_ren", "Rename", .Hug, .Hug, btn_st, .RenameTimelapse(tl_id))
+                    v.button_box("tl_del", "Delete", .Hug, .Hug, btn_st, .DeleteTimelapse(tl_id))
+                }
+            } else {
+                v.text("tl_kind_main", kind_lbl, muted)
+            }
+        }
+
         v.col("mem_photo_card", ui.Box { w: .Fill, gap: 9.0, style: card }) { mut v =>
             v.row("mp_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                v.text("mp_title", "Daily Selfie · ${month_short(s.sel_month)} ${s.sel_day}", title_st)
+                v.text("mp_title", "${tl_name} · ${month_short(s.sel_month)} ${s.sel_day}", title_st)
                 v.space()
                 v.text("mp_cnt", "${photo_total} / 365", muted)
             }
             if s.photo_for(s.sel_month, s.sel_day) is .Some(ph) {
                 v.image("day_photo", ui.Size { w: ph.w.to_f32(), h: ph.h.to_f32() }, ph.image_id)
             } else {
-                v.text("mp_empty", "Take one selfie a day for your 2027 timelapse video.", muted)
+                v.text("mp_empty", empty_msg, muted)
             }
             if can_log_cur {
                 v.row("mp_btns", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                    v.button_box("pick_ph", if has_cur_photo { "Replace selfie" } else { "+ Take daily selfie" }, .Fill, .Hug, primary_btn, .PickPhoto)
+                    v.button_box("pick_ph", add_photo_lbl, .Fill, .Hug, primary_btn, .PickPhoto)
                     if has_cur_photo {
                         v.button_box("rm_ph", "Remove", .Hug, .Hug, btn_st, .RemovePhoto)
                     }
@@ -855,7 +1051,7 @@ fn draw_memories_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
             }
             if photo_total > 0u64 {
                 v.row("vid_btns", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                    v.button_box("exp_yr_vid", "Export 2027 Video", .Fill, .Hug, btn_st, .ExportYearVideo)
+                    v.button_box("exp_yr_vid", if is_main_tl { "Export 2027 Video" } else { "Export ${tl_name}" }, .Fill, .Hug, btn_st, .ExportYearVideo)
                     v.button_box("exp_mo_vid", "${month_short(s.sel_month)} Reel", .Hug, .Hug, btn_st, .ExportMonthVideo)
                 }
             }
@@ -1054,6 +1250,46 @@ pub fn on(mut s: YearbookState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cm
         .RemovePhoto => {
             if s.can_log_day(s.sel_month, s.sel_day) { s.pending_remove = true }
         }
+        .SelectTimelapse(id) => s.select_timelapse(id)
+        .OpenAddTimelapse => { s.pending_add_tl = true }
+        .RenameTimelapse(id) => {
+            if id != 0u64 { s.pending_edit_tl_id = id }
+        }
+        .DeleteTimelapse(id) => {
+            if id != 0u64 { s.pending_del_tl_id = id }
+        }
+        .OnboardNext => {
+            if s.tl_onboard_step == 0u64 {
+                s.tab = .Memories
+                s.tl_onboard_step = 1u64
+            } else if s.tl_onboard_step == 1u64 {
+                s.tl_onboard_step = 2u64
+            } else {
+                s.tl_onboard_done = true
+                s.dirty = true
+            }
+        }
+        .OnboardBack => {
+            if s.tl_onboard_step == 1u64 {
+                s.tl_onboard_step = 0u64
+                s.tab = .Month
+            } else if s.tl_onboard_step == 2u64 {
+                s.tl_onboard_step = 1u64
+            }
+        }
+        .OnboardSkip => {
+            s.tl_onboard_done = true
+            s.dirty = true
+        }
+        .OnboardReplay => {
+            s.tl_onboard_done = false
+            s.tl_onboard_step = 1u64
+            s.tab = .Memories
+        }
+        .OnboardPreset(idx) => {
+            let _ = s.add_timelapse(preset_timelapse_name(idx), false)
+            s.tl_onboard_step = 2u64
+        }
         .ExportYearVideo => { s.pending_export_video = 0i32 }
         .ExportMonthVideo => { s.pending_export_video = s.sel_month.to_i32() }
         .OpenAddGoal => {
@@ -1073,6 +1309,8 @@ struct HostSlot {
     surface: ui.android.Surface<Msg>
     last_dark: u64 = 2u64
     last_photo_key: u64 = 0u64
+    last_onboard_done: u64 = 2u64
+    dates_synced: bool = false
 }
 
 @export("JNI_OnLoad")
@@ -1106,18 +1344,20 @@ pub fn android_close(handle: u64) -> bool {
 }
 
 priv fn handle_photo_payload(mut slot: HostSlot, handle: u64, text: [u8]) needs { ui.WindowHost } {
-    if text.len() < 6u64 { return }
-    let m = text[0u64].to_u64()
-    let d = text[1u64].to_u64()
-    let w = text[2u64].to_u64() + (text[3u64].to_u64() << 8u64)
-    let h = text[4u64].to_u64() + (text[5u64].to_u64() << 8u64)
-    let expected = 6u64 + w * h * 4u64
+    if text.len() < 8u64 { return }
+    let tl_id = text[0u64].to_u64() + (text[1u64].to_u64() << 8u64)
+    if tl_id != slot.state.active_tl_id { return }
+    let m = text[2u64].to_u64()
+    let d = text[3u64].to_u64()
+    let w = text[4u64].to_u64() + (text[5u64].to_u64() << 8u64)
+    let h = text[6u64].to_u64() + (text[7u64].to_u64() << 8u64)
+    let expected = 8u64 + w * h * 4u64
     if w == 0u64 || h == 0u64 || text.len() < expected { return }
-    let rgba = text[6u64..expected]
+    let rgba = text[8u64..expected]
     let raw_id = ui.WindowHost.image(handle, 0u64, rgba, w, h).to_u32()
     if raw_id == 0u32 { return }
     let img_id = ui.ImageId { raw: raw_id }
-    let old_ids = slot.state.set_photo_single(m, d, w, h, img_id)
+    let old_ids = slot.state.set_photo_single(tl_id, m, d, w, h, img_id)
     for old_id in old_ids {
         if !old_id.is_none() {
             let _ = ui.WindowHost.release_image(handle, old_id.raw.to_u64())
@@ -1150,19 +1390,64 @@ pub fn android_event(
             slot.surface.inner.window.invalidate()
         }
     } else if kind == ui.android.EV_EXTERNAL && a == EV_PHOTO_DATES {
-        let dates: Vec<u64> = []
-        let i: u64 = 0u64
-        while i + 1u64 < text.len() {
-            let m = text[i].to_u64()
-            let d = text[i + 1u64].to_u64()
-            if m >= 1u64 && m <= 12u64 && d >= 1u64 && d <= 31u64 {
-                dates.push(photo_date_key(m, d))
+        if text.len() >= 2u64 {
+            let tl_id = text[0u64].to_u64() + (text[1u64].to_u64() << 8u64)
+            if tl_id == slot.state.active_tl_id {
+                let dates: Vec<u64> = []
+                let i: u64 = 2u64
+                while i + 1u64 < text.len() {
+                    let m = text[i].to_u64()
+                    let d = text[i + 1u64].to_u64()
+                    if m >= 1u64 && m <= 12u64 && d >= 1u64 && d <= 31u64 {
+                        dates.push(photo_date_key(m, d))
+                    }
+                    i += 2u64
+                }
+                slot.state.set_photo_dates(move dates)
+                slot.last_photo_key = 0u64
+                slot.surface.inner.window.invalidate()
             }
-            i += 2u64
         }
-        slot.state.set_photo_dates(move dates)
-        slot.last_photo_key = 0u64
-        slot.surface.inner.window.invalidate()
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_ADD_TIMELAPSE {
+        let tl_name = std.text.from_utf8_slice(text) catch { _ => "" }
+        if !tl_name.trim().is_empty() {
+            let _ = slot.state.add_timelapse(tl_name, false)
+            if !slot.state.tl_onboard_done && slot.state.tl_onboard_step == 1u64 {
+                slot.state.tl_onboard_step = 2u64
+            }
+            slot.last_photo_key = 0u64
+            slot.surface.inner.window.invalidate()
+        }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_EDIT_TIMELAPSE {
+        if text.len() > 2u64 {
+            let id = text[0u64].to_u64() + (text[1u64].to_u64() << 8u64)
+            let rest = text[2u64..text.len()]
+            let tl_name = std.text.from_utf8_slice(rest) catch { _ => "" }
+            if !tl_name.trim().is_empty() {
+                slot.state.rename_timelapse(id, tl_name)
+                slot.surface.inner.window.invalidate()
+            }
+        }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_DELETE_TIMELAPSE {
+        if text.len() >= 2u64 {
+            let id = text[0u64].to_u64() + (text[1u64].to_u64() << 8u64)
+            slot.state.delete_timelapse(id)
+            slot.last_photo_key = 0u64
+            slot.surface.inner.window.invalidate()
+        }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_TL_ONBOARD_STATE {
+        if text.len() >= 1u64 && text[0u64] == 1u8 {
+            slot.state.tl_onboard_done = true
+            slot.last_onboard_done = 1u64
+            slot.surface.inner.window.invalidate()
+        }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_TIMELAPSES_LOADED {
+        let payload = std.text.from_utf8_slice(text) catch { _ => "" }
+        if !payload.is_empty() {
+            slot.state.apply_timelapses_payload(payload)
+            slot.last_photo_key = 0u64
+            slot.surface.inner.window.invalidate()
+        }
     } else if kind == ui.android.EV_EXTERNAL && a == EV_PHOTO_LOADED {
         handle_photo_payload(mut slot, handle, text)
     } else if kind == ui.android.EV_EXTERNAL && a == EV_ADD_GOAL {
@@ -1283,7 +1568,31 @@ pub fn android_event(
         }
         if slot.state.pending_pick {
             slot.state.pending_pick = false
-            PhotoBridge.open_picker(slot.state.sel_month.to_u32(), slot.state.sel_day.to_u32())
+            let front: u32 = if slot.state.active_tl_front_cam() { 1u32 } else { 0u32 }
+            let n_bytes = std.bytes.of_str(slot.state.active_tl_name())
+            PhotoBridge.open_picker(
+                slot.state.active_tl_id.to_u32(),
+                slot.state.sel_month.to_u32(),
+                slot.state.sel_day.to_u32(),
+                front,
+                n_bytes.view_of(),
+            )
+        }
+        if slot.state.pending_add_tl {
+            slot.state.pending_add_tl = false
+            PhotoBridge.open_timelapse_dialog()
+        }
+        if slot.state.pending_edit_tl_id != 0u64 {
+            let id = slot.state.pending_edit_tl_id
+            slot.state.pending_edit_tl_id = 0u64
+            let n_bytes = std.bytes.of_str(slot.state.tl_name_for(id))
+            PhotoBridge.open_edit_timelapse_dialog(id.to_u32(), n_bytes.view_of())
+        }
+        if slot.state.pending_del_tl_id != 0u64 {
+            let id = slot.state.pending_del_tl_id
+            slot.state.pending_del_tl_id = 0u64
+            let n_bytes = std.bytes.of_str(slot.state.tl_name_for(id))
+            PhotoBridge.confirm_delete_timelapse(id.to_u32(), n_bytes.view_of())
         }
         if slot.state.pending_add_goal {
             let prefill = slot.state.pending_add_goal_prefill.clone()
@@ -1316,27 +1625,57 @@ pub fn android_event(
                     let _ = ui.WindowHost.release_image(handle, old_id.raw.to_u64())
                 }
             }
-            PhotoBridge.delete_photo(slot.state.sel_month.to_u32(), slot.state.sel_day.to_u32())
+            PhotoBridge.delete_photo(
+                slot.state.active_tl_id.to_u32(),
+                slot.state.sel_month.to_u32(),
+                slot.state.sel_day.to_u32(),
+            )
             slot.surface.inner.window.invalidate()
         }
         if slot.state.pending_export_video >= 0i32 {
             let mf = slot.state.pending_export_video
             slot.state.pending_export_video = -1i32
-            PhotoBridge.export_video(mf.to_u32())
+            let n_bytes = std.bytes.of_str(slot.state.active_tl_name())
+            PhotoBridge.export_video(slot.state.active_tl_id.to_u32(), mf.to_u32(), n_bytes.view_of())
         }
         if kind == ui.engine.EV_TICK {
             slot.surface.frame_with(slot.state, handle, draw)
         }
     }
 
-    let sel_key = photo_date_key(slot.state.sel_month, slot.state.sel_day)
+    if slot.state.pending_save_tls {
+        slot.state.pending_save_tls = false
+        let tl_bytes = slot.state.encode_timelapses()
+        PhotoBridge.save_timelapses(tl_bytes.view_of())
+    }
+
+    if !slot.dates_synced || slot.state.pending_request_tl_dates {
+        slot.dates_synced = true
+        slot.state.pending_request_tl_dates = false
+        slot.last_photo_key = 0u64
+        PhotoBridge.request_photo_dates(slot.state.active_tl_id.to_u32())
+    }
+
+    let sel_key = slot.state.active_tl_id * 10000u64 + photo_date_key(slot.state.sel_month, slot.state.sel_day)
     if sel_key != slot.last_photo_key {
         slot.last_photo_key = sel_key
         if slot.state.has_photo(slot.state.sel_month, slot.state.sel_day)
             && slot.state.photo_for(slot.state.sel_month, slot.state.sel_day) is .None
         {
-            PhotoBridge.request_photo(slot.state.sel_month.to_u32(), slot.state.sel_day.to_u32())
+            PhotoBridge.request_photo(
+                slot.state.active_tl_id.to_u32(),
+                slot.state.sel_month.to_u32(),
+                slot.state.sel_day.to_u32(),
+            )
         }
+    }
+
+    let cur_ob: u64 = if slot.state.tl_onboard_done { 1u64 } else { 0u64 }
+    if cur_ob != slot.last_onboard_done {
+        if cur_ob == 1u64 {
+            PhotoBridge.set_tl_onboard_done(1u32)
+        }
+        slot.last_onboard_done = cur_ob
     }
 
     let cur_dark: u64 = if slot.state.dark { 1u64 } else { 0u64 }
