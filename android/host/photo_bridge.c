@@ -8,7 +8,13 @@ static JavaVM *g_photo_vm = NULL;
 static jclass g_activity_cls = NULL;
 static jmethodID g_open_picker_mid = NULL;
 static jmethodID g_request_photo_mid = NULL;
+static jmethodID g_request_photo_dates_mid = NULL;
 static jmethodID g_delete_photo_mid = NULL;
+static jmethodID g_open_tl_dialog_mid = NULL;
+static jmethodID g_open_edit_tl_mid = NULL;
+static jmethodID g_confirm_delete_tl_mid = NULL;
+static jmethodID g_set_tl_onboard_done_mid = NULL;
+static jmethodID g_save_timelapses_mid = NULL;
 static jmethodID g_open_goal_dialog_mid = NULL;
 static jmethodID g_open_edit_goal_mid = NULL;
 static jmethodID g_confirm_delete_goal_mid = NULL;
@@ -41,9 +47,15 @@ void yearbook_photo_bridge_init(JavaVM *vm) {
     g_activity_cls = (jclass)(*env)->NewGlobalRef(env, local);
     (*env)->DeleteLocalRef(env, local);
     if (!g_activity_cls) return;
-    g_open_picker_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openPhotoPicker", "(II)V");
-    g_request_photo_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "requestPhoto", "(II)V");
-    g_delete_photo_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "deletePhoto", "(II)V");
+    g_open_picker_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openPhotoPicker", "(IIIZLjava/lang/String;)V");
+    g_request_photo_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "requestPhoto", "(III)V");
+    g_request_photo_dates_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "requestPhotoDates", "(I)V");
+    g_delete_photo_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "deletePhoto", "(III)V");
+    g_open_tl_dialog_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openTimelapseDialog", "()V");
+    g_open_edit_tl_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openEditTimelapseDialog", "(ILjava/lang/String;)V");
+    g_confirm_delete_tl_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "confirmDeleteTimelapse", "(ILjava/lang/String;)V");
+    g_set_tl_onboard_done_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "setTlOnboardDone", "(Z)V");
+    g_save_timelapses_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "saveTimelapses", "(Ljava/lang/String;)V");
     g_open_goal_dialog_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openGoalDialog", "(ZLjava/lang/String;)V");
     g_open_edit_goal_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openEditGoalDialog", "(ZJLjava/lang/String;)V");
     g_confirm_delete_goal_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "confirmDeleteGoal", "(ZJLjava/lang/String;)V");
@@ -51,7 +63,7 @@ void yearbook_photo_bridge_init(JavaVM *vm) {
     g_open_memory_dialog_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openMemoryDialog", "(Ljava/lang/String;IIILjava/lang/String;)V");
     g_confirm_delete_memory_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "confirmDeleteMemory", "(IILjava/lang/String;)V");
     g_set_theme_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "setThemeDark", "(Z)V");
-    g_export_video_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openVideoExportDialog", "(I)V");
+    g_export_video_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openVideoExportDialog", "(IILjava/lang/String;)V");
 }
 
 static JNIEnv *yearbook_attach_env(int *did_attach) {
@@ -81,23 +93,73 @@ static JNIEnv *yearbook_attach_env(int *did_attach) {
     } while (0)
 
 __attribute__((visibility("default")))
-void yearbook_open_photo_picker(uint32_t month, uint32_t day) {
+void yearbook_open_photo_picker(uint32_t tl_id, uint32_t month, uint32_t day, uint32_t front_cam, const uint8_t *name, uint64_t len) {
     YB_BEGIN(g_open_picker_mid)
-    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_open_picker_mid, (jint)month, (jint)day);
+    jstring js = yearbook_new_jstring(env, name, len);
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_open_picker_mid, (jint)tl_id, (jint)month, (jint)day, (jboolean)(front_cam ? JNI_TRUE : JNI_FALSE), js);
+    if (js) (*env)->DeleteLocalRef(env, js);
     YB_END();
 }
 
 __attribute__((visibility("default")))
-void yearbook_request_photo(uint32_t month, uint32_t day) {
+void yearbook_request_photo(uint32_t tl_id, uint32_t month, uint32_t day) {
     YB_BEGIN(g_request_photo_mid)
-    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_request_photo_mid, (jint)month, (jint)day);
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_request_photo_mid, (jint)tl_id, (jint)month, (jint)day);
     YB_END();
 }
 
 __attribute__((visibility("default")))
-void yearbook_delete_photo(uint32_t month, uint32_t day) {
+void yearbook_request_photo_dates(uint32_t tl_id) {
+    YB_BEGIN(g_request_photo_dates_mid)
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_request_photo_dates_mid, (jint)tl_id);
+    YB_END();
+}
+
+__attribute__((visibility("default")))
+void yearbook_delete_photo(uint32_t tl_id, uint32_t month, uint32_t day) {
     YB_BEGIN(g_delete_photo_mid)
-    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_delete_photo_mid, (jint)month, (jint)day);
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_delete_photo_mid, (jint)tl_id, (jint)month, (jint)day);
+    YB_END();
+}
+
+__attribute__((visibility("default")))
+void yearbook_open_timelapse_dialog(void) {
+    YB_BEGIN(g_open_tl_dialog_mid)
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_open_tl_dialog_mid);
+    YB_END();
+}
+
+__attribute__((visibility("default")))
+void yearbook_open_edit_timelapse_dialog(uint32_t tl_id, const uint8_t *name, uint64_t len) {
+    YB_BEGIN(g_open_edit_tl_mid)
+    jstring js = yearbook_new_jstring(env, name, len);
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_open_edit_tl_mid, (jint)tl_id, js);
+    if (js) (*env)->DeleteLocalRef(env, js);
+    YB_END();
+}
+
+__attribute__((visibility("default")))
+void yearbook_confirm_delete_timelapse(uint32_t tl_id, const uint8_t *name, uint64_t len) {
+    YB_BEGIN(g_confirm_delete_tl_mid)
+    jstring js = yearbook_new_jstring(env, name, len);
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_confirm_delete_tl_mid, (jint)tl_id, js);
+    if (js) (*env)->DeleteLocalRef(env, js);
+    YB_END();
+}
+
+__attribute__((visibility("default")))
+void yearbook_set_tl_onboard_done(uint32_t done) {
+    YB_BEGIN(g_set_tl_onboard_done_mid)
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_set_tl_onboard_done_mid, (jboolean)(done ? JNI_TRUE : JNI_FALSE));
+    YB_END();
+}
+
+__attribute__((visibility("default")))
+void yearbook_save_timelapses(const uint8_t *data, uint64_t len) {
+    YB_BEGIN(g_save_timelapses_mid)
+    jstring js = yearbook_new_jstring(env, data, len);
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_save_timelapses_mid, js);
+    if (js) (*env)->DeleteLocalRef(env, js);
     YB_END();
 }
 
@@ -165,8 +227,10 @@ void yearbook_set_theme(uint32_t dark) {
 }
 
 __attribute__((visibility("default")))
-void yearbook_export_video(uint32_t month_filter) {
+void yearbook_export_video(uint32_t tl_id, uint32_t month_filter, const uint8_t *name, uint64_t len) {
     YB_BEGIN(g_export_video_mid)
-    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_export_video_mid, (jint)month_filter);
+    jstring js = yearbook_new_jstring(env, name, len);
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_export_video_mid, (jint)tl_id, (jint)month_filter, js);
+    if (js) (*env)->DeleteLocalRef(env, js);
     YB_END();
 }
