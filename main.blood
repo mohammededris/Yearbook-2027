@@ -7,10 +7,11 @@ extern service Bridge {
 
 extern service PhotoBridge {
     fn open_picker(month: u32, day: u32) = "yearbook_open_photo_picker"
+    fn request_photo(month: u32, day: u32) = "yearbook_request_photo"
     fn delete_photo(month: u32, day: u32) = "yearbook_delete_photo"
-    fn open_goal_dialog(prefill: [u8]) = "yearbook_open_goal_dialog"
-    fn open_edit_goal_dialog(id: u64, title: [u8]) = "yearbook_open_edit_goal_dialog"
-    fn confirm_delete_goal(id: u64, title: [u8]) = "yearbook_confirm_delete_goal"
+    fn open_goal_dialog(is_ick: u32, prefill: [u8]) = "yearbook_open_goal_dialog"
+    fn open_edit_goal_dialog(is_ick: u32, id: u64, title: [u8]) = "yearbook_open_edit_goal_dialog"
+    fn confirm_delete_goal(is_ick: u32, id: u64, title: [u8]) = "yearbook_confirm_delete_goal"
     fn open_settings(code: [u8], weekend: u32, week_start: u32) = "yearbook_open_settings"
     fn open_memory_dialog(title: [u8], month: u32, day: u32, mood: u32, prefill: [u8]) = "yearbook_open_memory_dialog"
     fn confirm_delete_memory(month: u32, day: u32, label: [u8]) = "yearbook_confirm_delete_memory"
@@ -134,17 +135,6 @@ fn quick_ick_title(idx: u64) -> str {
     }
 }
 
-fn quick_goal_cat(idx: u64) -> Category {
-    match idx {
-        0u64 => .Health
-        1u64 => .Personal
-        2u64 => .Finance
-        3u64 => .Travel
-        4u64 => .Work
-        _ => .Personal
-    }
-}
-
 fn quick_memory_text(idx: u64) -> str {
     match idx {
         0u64 => "Great productive day!"
@@ -165,15 +155,22 @@ fn cfont(pt: f32, face: u8) -> ui.Font {
 }
 
 fn draw_progress_bar(mut v: ui.View<Msg>, key: str, done: u64, total: u64, fill_col: ui.Color, track_col: ui.Color) {
-    let pct: u64 = if total == 0u64 { 0u64 } else { (done * 100u64) / total }
-    let capped: u64 = if pct > 100u64 { 100u64 } else { pct }
-    let bar_w: f32 = 340.0 * capped.to_f32() / 100.0
+    let pct: f32 = if total == 0u64 { 0.0 } else { done.to_f32() / total.to_f32() }
+    let clamped: f32 = if pct < 0.0 { 0.0 } else if pct > 1.0 { 1.0 } else { pct }
+    let rest: f32 = 1.0 - clamped
+    let cols: [ui.GridTrack; 2] = if clamped <= 0.0 {
+        [.Fixed { pt: 0.0 }, .Fr { n: 1.0 }]
+    } else if rest <= 0.0 {
+        [.Fr { n: 1.0 }, .Fixed { pt: 0.0 }]
+    } else {
+        [.Fr { n: clamped }, .Fr { n: rest }]
+    }
     let track_st = v.style(ui.Style { bg: .Some(track_col), radius: 99.0, clip_children: true })
-    let fill_st = v.style(ui.Style { bg: .Some(fill_col), radius: 99.0 })
-    v.row("${key}_track", ui.Box { w: .Fill, h: .Fixed(6.0), style: track_st }) { mut v =>
-        if bar_w > 0.0 {
-            v.col("${key}_fill", ui.Box { w: .Fixed(bar_w), h: .Fixed(6.0), style: fill_st }) { mut _v => }
-        }
+    let fill_opacity: f32 = if clamped > 0.0 { 1.0 } else { 0.0 }
+    let fill_st = v.style(ui.Style { bg: .Some(fill_col), radius: 99.0, opacity: fill_opacity })
+    v.grid("${key}_track", ui.Box { w: .Fill, h: .Fixed(6.0), style: track_st }, cols) { mut v =>
+        v.col("${key}_fill", ui.Box { w: .Fill, h: .Fixed(6.0), style: fill_st }) { mut _v => }
+        v.spacer("${key}_rest", .Fill, .Fixed(6.0))
     }
 }
 
@@ -302,6 +299,7 @@ fn draw_month_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
     let at_last_m = m == 12u64
     let picker_arrow = if s.show_month_picker { "▴" } else { "▾" }
     let today_lbl = if s.today_year == YEAR { "Today" } else { "Jan 1" }
+    let holidays = s.active_holidays()
 
     v.col("month_wrap", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
         v.row("month_nav", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
@@ -325,7 +323,7 @@ fn draw_month_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
                             let pm = pr * 6u64 + pc + 1u64
                             let is_cur = pm == s.sel_month
                             let is_now_m = s.today_year == YEAR && s.today_month == pm
-                            let has_h = s.month_has_holiday(pm)
+                            let has_h = has_holiday_in_month(holidays.view_of(), pm)
                             let has_p = s.month_has_photo(pm)
                             let has_m = s.month_has_memory(pm)
                             let pm_st = v.style(ui.Style {
@@ -385,7 +383,7 @@ fn draw_month_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
                             let is_sel = d == s.sel_day
                             let is_td = s.is_today(m, d)
                             let is_wk = is_weekend_in(m, d, s.weekend_mode)
-                            let is_hol = s.is_active_holiday(m, d)
+                            let is_hol = has_holiday_on(holidays.view_of(), m, d)
                             let has_photo = s.has_photo(m, d)
                             let has_mem = s.has_memory(m, d)
 
@@ -511,7 +509,7 @@ fn draw_month_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
                     v.button_box("next_d", "›", .Fixed(34.0), .Hug, if at_last_day { day_step_dim } else { day_step_btn }, .NextDay)
                 }
             }
-            if s.active_holiday_on(s.sel_month, s.sel_day) is .Some(h) {
+            if find_holiday(holidays.view_of(), s.sel_month, s.sel_day) is .Some(h) {
                 v.text("sel_hol", "${h.name} · ${h.note}", hol_pill_st)
             }
             if s.photo_for(s.sel_month, s.sel_day) is .Some(ph) {
@@ -615,6 +613,77 @@ fn draw_holidays_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
     }
 }
 
+fn draw_goal_section(
+    mut v: ui.View<Msg>,
+    p: Palette,
+    is_ick: bool,
+    items: [Goal],
+    done_count: u64,
+    card: ui.StyleId,
+    btn_st: ui.StyleId,
+    done_row_st: ui.StyleId,
+    cta_st: ui.StyleId,
+    title_st: ui.StyleId,
+    muted: ui.StyleId,
+) {
+    let prefix_key = if is_ick { "i" } else { "g" }
+    let heading = if is_ick { "2027 Ick List" } else { "The Year's Goals" }
+    let status_lbl = if is_ick { "dropped" } else { "done" }
+    let prog_col = if is_ick { p.signal } else { p.done }
+    let add_lbl = if is_ick { "+ New Ick" } else { "+ New Goal" }
+    let empty_lbl = if is_ick {
+        "Nothing listed yet. Pick a prompt below to get started."
+    } else {
+        "No goals yet. Add your first 2027 target."
+    }
+    let prompts: [str; 6] = if is_ick {
+        ["Doomscrolling", "Skipping meals", "Late snacking", "Over-committing", "Procrastinating", "Comparing self"]
+    } else {
+        ["Workout habit", "Learn a skill", "Savings habit", "Travel in 2027", "Ship a project", "Family time"]
+    }
+
+    v.col("${prefix_key}_list_card", ui.Box { w: .Fill, gap: 8.0, style: card }) { mut v =>
+        v.row("${prefix_key}_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            v.text("${prefix_key}_hd", heading, title_st)
+            v.space()
+            v.text("${prefix_key}_cnt", "${done_count}/${items.len()} ${status_lbl}", muted)
+        }
+        draw_progress_bar(mut v, "${prefix_key}_prog", done_count, items.len(), prog_col, p.subtle)
+        if is_ick {
+            v.text("ik_sub", "Habits & patterns to leave behind in 2027", muted)
+        }
+        v.button_box("${prefix_key}_add_btn", add_lbl, .Fill, .Hug, cta_st, if is_ick { .OpenAddIck } else { .OpenAddGoal })
+        if items.len() == 0u64 {
+            v.text("${prefix_key}_empty", empty_lbl, muted)
+        }
+        for item in items {
+            let prefix = if item.done { "✓ " } else { "○ " }
+            let row_st = if item.done { done_row_st } else { btn_st }
+            let toggle_msg: Msg = if is_ick { .ToggleIck(item.id) } else { .ToggleGoal(item.id) }
+            let edit_msg: Msg = if is_ick { .EditIck(item.id) } else { .EditGoal(item.id) }
+            let del_msg: Msg = if is_ick { .DeleteIck(item.id) } else { .DeleteGoal(item.id) }
+            v.row("${prefix_key}r_${item.id}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+                v.button_box("${prefix_key}t_${item.id}", "${prefix}${item.title}", .Fill, .Hug, row_st, toggle_msg)
+                v.button_box("${prefix_key}e_${item.id}", "Edit", .Hug, .Hug, btn_st, edit_msg)
+                v.button_box("${prefix_key}d_${item.id}", "✕", .Fixed(36.0), .Hug, btn_st, del_msg)
+            }
+        }
+    }
+
+    v.col("q${prefix_key}_card", ui.Box { w: .Fill, gap: 7.0, style: card }) { mut v =>
+        v.text("q${prefix_key}_title", "Quick-add prompts", title_st)
+        for r in 0u64..3u64 {
+            v.row("q${prefix_key}_r${r}", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                for c in 0u64..2u64 {
+                    let idx = r * 2u64 + c
+                    let msg: Msg = if is_ick { .QuickAddIck(idx) } else { .QuickAddGoal(idx) }
+                    v.button_box("q${prefix_key}${idx}", prompts[idx], .Fill, .Hug, btn_st, msg)
+                }
+            }
+        }
+    }
+}
+
 fn draw_goals_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
     let card = v.style(ui.Style {
         bg: .Some(p.surface)
@@ -692,82 +761,9 @@ fn draw_goals_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
         }
 
         if s.show_icks {
-            v.col("ick_list_card", ui.Box { w: .Fill, gap: 8.0, style: card }) { mut v =>
-                v.row("ik_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                    v.text("ik_hd", "2027 Ick List", title_st)
-                    v.space()
-                    v.text("ik_cnt", "${icks_done}/${s.icks.len()} dropped", muted)
-                }
-                draw_progress_bar(mut v, "ick_prog", icks_done, s.icks.len(), p.signal, p.subtle)
-                v.text("ik_sub", "Habits & patterns to leave behind in 2027", muted)
-                v.button_box("add_ick_btn", "+ New Ick", .Fill, .Hug, ick_btn, .OpenAddIck)
-                if s.icks.len() == 0u64 {
-                    v.text("ik_empty", "Nothing listed yet. Pick a prompt below to get started.", muted)
-                }
-                for ick in s.icks {
-                    let prefix = if ick.done { "✓ " } else { "○ " }
-                    let row_st = if ick.done { dropped_item_st } else { btn_st }
-                    v.row("ir_${ick.id}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                        v.button_box("it_${ick.id}", "${prefix}${ick.title}", .Fill, .Hug, row_st, .ToggleIck(ick.id))
-                        v.button_box("ie_${ick.id}", "Edit", .Hug, .Hug, btn_st, .EditIck(ick.id))
-                        v.button_box("id_${ick.id}", "✕", .Fixed(36.0), .Hug, btn_st, .DeleteIck(ick.id))
-                    }
-                }
-            }
-
-            v.col("quick_icks", ui.Box { w: .Fill, gap: 7.0, style: card }) { mut v =>
-                v.text("qi_title", "Quick-add prompts", title_st)
-                v.row("qi_r0", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                    v.button_box("qi0", "Doomscrolling", .Fill, .Hug, btn_st, .QuickAddIck(0u64))
-                    v.button_box("qi1", "Skipping meals", .Fill, .Hug, btn_st, .QuickAddIck(1u64))
-                }
-                v.row("qi_r1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                    v.button_box("qi2", "Late snacking", .Fill, .Hug, btn_st, .QuickAddIck(2u64))
-                    v.button_box("qi3", "Over-committing", .Fill, .Hug, btn_st, .QuickAddIck(3u64))
-                }
-                v.row("qi_r2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                    v.button_box("qi4", "Procrastinating", .Fill, .Hug, btn_st, .QuickAddIck(4u64))
-                    v.button_box("qi5", "Comparing self", .Fill, .Hug, btn_st, .QuickAddIck(5u64))
-                }
-            }
+            draw_goal_section(mut v, p, true, s.icks.view_of(), icks_done, card, btn_st, dropped_item_st, ick_btn, title_st, muted)
         } else {
-            v.col("goal_list_card", ui.Box { w: .Fill, gap: 8.0, style: card }) { mut v =>
-                v.row("gl_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
-                    v.text("gl_hd", "The Year's Goals", title_st)
-                    v.space()
-                    v.text("gl_cnt", "${done_count}/${s.goals.len()} done", muted)
-                }
-                draw_progress_bar(mut v, "goal_prog", done_count, s.goals.len(), p.done, p.subtle)
-                v.button_box("add_goal_btn", "+ New Goal", .Fill, .Hug, primary_btn, .OpenAddGoal)
-                if s.goals.len() == 0u64 {
-                    v.text("gl_empty", "No goals yet. Add your first 2027 target.", muted)
-                }
-                for goal in s.goals {
-                    let prefix = if goal.done { "✓ " } else { "○ " }
-                    let row_st = if goal.done { done_item_st } else { btn_st }
-                    v.row("gr_${goal.id}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-                        v.button_box("gt_${goal.id}", "${prefix}${goal.title}", .Fill, .Hug, row_st, .ToggleGoal(goal.id))
-                        v.button_box("ge_${goal.id}", "Edit", .Hug, .Hug, btn_st, .EditGoal(goal.id))
-                        v.button_box("gd_${goal.id}", "✕", .Fixed(36.0), .Hug, btn_st, .DeleteGoal(goal.id))
-                    }
-                }
-            }
-
-            v.col("quick_goals", ui.Box { w: .Fill, gap: 7.0, style: card }) { mut v =>
-                v.text("qg_title", "Quick-add prompts", title_st)
-                v.row("qg_r0", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                    v.button_box("qg0", "Workout habit", .Fill, .Hug, btn_st, .QuickAddGoal(0u64))
-                    v.button_box("qg1", "Learn a skill", .Fill, .Hug, btn_st, .QuickAddGoal(1u64))
-                }
-                v.row("qg_r1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                    v.button_box("qg2", "Savings habit", .Fill, .Hug, btn_st, .QuickAddGoal(2u64))
-                    v.button_box("qg3", "Travel in 2027", .Fill, .Hug, btn_st, .QuickAddGoal(3u64))
-                }
-                v.row("qg_r2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                    v.button_box("qg4", "Ship a project", .Fill, .Hug, btn_st, .QuickAddGoal(4u64))
-                    v.button_box("qg5", "Family time", .Fill, .Hug, btn_st, .QuickAddGoal(5u64))
-                }
-            }
+            draw_goal_section(mut v, p, false, s.goals.view_of(), done_count, card, btn_st, done_item_st, primary_btn, title_st, muted)
         }
     }
 }
@@ -834,12 +830,13 @@ fn draw_memories_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
         font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
     })
 
+    let photo_total = s.photo_count()
     v.col("mem_wrap", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
         v.col("mem_photo_card", ui.Box { w: .Fill, gap: 9.0, style: card }) { mut v =>
             v.row("mp_hdr", ui.Box { w: .Fill, align: .Center }) { mut v =>
                 v.text("mp_title", "Daily Selfie · ${month_short(s.sel_month)} ${s.sel_day}", title_st)
                 v.space()
-                v.text("mp_cnt", "${s.photos.len()} / 365", muted)
+                v.text("mp_cnt", "${photo_total} / 365", muted)
             }
             if s.photo_for(s.sel_month, s.sel_day) is .Some(ph) {
                 v.image("day_photo", ui.Size { w: ph.w.to_f32(), h: ph.h.to_f32() }, ph.image_id)
@@ -856,7 +853,7 @@ fn draw_memories_view(s: YearbookState, mut v: ui.View<Msg>, p: Palette) {
             } else {
                 v.text("mp_lock", s.day_lock_message(s.sel_month, s.sel_day), lock_st)
             }
-            if s.photos.len() > 0u64 {
+            if photo_total > 0u64 {
                 v.row("vid_btns", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                     v.button_box("exp_yr_vid", "Export 2027 Video", .Fill, .Hug, btn_st, .ExportYearVideo)
                     v.button_box("exp_mo_vid", "${month_short(s.sel_month)} Reel", .Hug, .Hug, btn_st, .ExportMonthVideo)
@@ -1075,6 +1072,7 @@ struct HostSlot {
     state: YearbookState
     surface: ui.android.Surface<Msg>
     last_dark: u64 = 2u64
+    last_photo_key: u64 = 0u64
 }
 
 @export("JNI_OnLoad")
@@ -1119,7 +1117,8 @@ priv fn handle_photo_payload(mut slot: HostSlot, handle: u64, text: [u8]) needs 
     let raw_id = ui.WindowHost.image(handle, 0u64, rgba, w, h).to_u32()
     if raw_id == 0u32 { return }
     let img_id = ui.ImageId { raw: raw_id }
-    if slot.state.set_photo(m, d, w, h, img_id) is .Some(old_id) {
+    let old_ids = slot.state.set_photo_single(m, d, w, h, img_id)
+    for old_id in old_ids {
         if !old_id.is_none() {
             let _ = ui.WindowHost.release_image(handle, old_id.raw.to_u64())
         }
@@ -1150,25 +1149,44 @@ pub fn android_event(
             slot.state.inset_right = ins.right
             slot.surface.inner.window.invalidate()
         }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_PHOTO_DATES {
+        let dates: Vec<u64> = []
+        let i: u64 = 0u64
+        while i + 1u64 < text.len() {
+            let m = text[i].to_u64()
+            let d = text[i + 1u64].to_u64()
+            if m >= 1u64 && m <= 12u64 && d >= 1u64 && d <= 31u64 {
+                dates.push(photo_date_key(m, d))
+            }
+            i += 2u64
+        }
+        slot.state.set_photo_dates(move dates)
+        slot.last_photo_key = 0u64
+        slot.surface.inner.window.invalidate()
     } else if kind == ui.android.EV_EXTERNAL && a == EV_PHOTO_LOADED {
         handle_photo_payload(mut slot, handle, text)
     } else if kind == ui.android.EV_EXTERNAL && a == EV_ADD_GOAL {
-        let goal_text = std.text.from_utf8_slice(text) catch { _ => "" }
-        if !goal_text.trim().is_empty() {
-            if slot.state.active_dialog_is_ick {
-                slot.state.add_ick(goal_text)
-            } else {
-                slot.state.add_goal(goal_text, .Personal)
-            }
-            slot.surface.inner.window.invalidate()
-        }
-    } else if kind == ui.android.EV_EXTERNAL && a == EV_EDIT_GOAL {
-        if text.len() > 8u64 {
-            let id = std.bytes.load_u64_le(text, 0u64)
-            let rest = text[8u64..text.len()]
+        if text.len() > 1u64 {
+            let is_ick = text[0u64] == 1u8
+            let rest = text[1u64..text.len()]
             let goal_text = std.text.from_utf8_slice(rest) catch { _ => "" }
             if !goal_text.trim().is_empty() {
-                if slot.state.active_dialog_is_ick {
+                if is_ick {
+                    slot.state.add_ick(goal_text)
+                } else {
+                    slot.state.add_goal(goal_text, .Personal)
+                }
+                slot.surface.inner.window.invalidate()
+            }
+        }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_EDIT_GOAL {
+        if text.len() > 9u64 {
+            let is_ick = text[0u64] == 1u8
+            let id = std.bytes.load_u64_le(text, 1u64)
+            let rest = text[9u64..text.len()]
+            let goal_text = std.text.from_utf8_slice(rest) catch { _ => "" }
+            if !goal_text.trim().is_empty() {
+                if is_ick {
                     slot.state.update_ick(id, goal_text)
                 } else {
                     slot.state.update_goal(id, goal_text)
@@ -1177,9 +1195,10 @@ pub fn android_event(
             }
         }
     } else if kind == ui.android.EV_EXTERNAL && a == EV_DELETE_GOAL {
-        if text.len() >= 8u64 {
-            let id = std.bytes.load_u64_le(text, 0u64)
-            if slot.state.active_dialog_is_ick {
+        if text.len() >= 9u64 {
+            let is_ick = text[0u64] == 1u8
+            let id = std.bytes.load_u64_le(text, 1u64)
+            if is_ick {
                 slot.state.delete_ick(id)
             } else {
                 slot.state.delete_goal(id)
@@ -1268,24 +1287,27 @@ pub fn android_event(
         }
         if slot.state.pending_add_goal {
             let prefill = slot.state.pending_add_goal_prefill.clone()
+            let is_ick: u32 = if slot.state.active_dialog_is_ick { 1u32 } else { 0u32 }
             slot.state.pending_add_goal = false
             slot.state.pending_add_goal_prefill = ""
             let pre_bytes = std.bytes.of_str(prefill)
-            PhotoBridge.open_goal_dialog(pre_bytes.view_of())
+            PhotoBridge.open_goal_dialog(is_ick, pre_bytes.view_of())
         }
         if slot.state.pending_edit_goal_id != 0u64 {
             let id = slot.state.pending_edit_goal_id
+            let is_ick: u32 = if slot.state.active_dialog_is_ick { 1u32 } else { 0u32 }
             slot.state.pending_edit_goal_id = 0u64
             let cur_title = if slot.state.active_dialog_is_ick { slot.state.ick_title_for(id) } else { slot.state.goal_title_for(id) }
             let t_bytes = std.bytes.of_str(cur_title)
-            PhotoBridge.open_edit_goal_dialog(id, t_bytes.view_of())
+            PhotoBridge.open_edit_goal_dialog(is_ick, id, t_bytes.view_of())
         }
         if slot.state.pending_delete_goal_id != 0u64 {
             let id = slot.state.pending_delete_goal_id
+            let is_ick: u32 = if slot.state.active_dialog_is_ick { 1u32 } else { 0u32 }
             slot.state.pending_delete_goal_id = 0u64
             let cur_title = if slot.state.active_dialog_is_ick { slot.state.ick_title_for(id) } else { slot.state.goal_title_for(id) }
             let t_bytes = std.bytes.of_str(cur_title)
-            PhotoBridge.confirm_delete_goal(id, t_bytes.view_of())
+            PhotoBridge.confirm_delete_goal(is_ick, id, t_bytes.view_of())
         }
         if slot.state.pending_remove {
             slot.state.pending_remove = false
@@ -1304,6 +1326,16 @@ pub fn android_event(
         }
         if kind == ui.engine.EV_TICK {
             slot.surface.frame_with(slot.state, handle, draw)
+        }
+    }
+
+    let sel_key = photo_date_key(slot.state.sel_month, slot.state.sel_day)
+    if sel_key != slot.last_photo_key {
+        slot.last_photo_key = sel_key
+        if slot.state.has_photo(slot.state.sel_month, slot.state.sel_day)
+            && slot.state.photo_for(slot.state.sel_month, slot.state.sel_day) is .None
+        {
+            PhotoBridge.request_photo(slot.state.sel_month.to_u32(), slot.state.sel_day.to_u32())
         }
     }
 

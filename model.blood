@@ -10,6 +10,7 @@ pub const EV_SETTINGS: i32 = 1006i32
 pub const EV_SAVE_MEMORY: i32 = 1007i32
 pub const EV_DELETE_MEMORY: i32 = 1008i32
 pub const EV_TODAY: i32 = 1009i32
+pub const EV_PHOTO_DATES: i32 = 1010i32
 
 @derive(Copy, Eq, Show)
 pub enum Tab {
@@ -48,19 +49,6 @@ pub fn country_code(c: Country) -> str {
         .Germany => "DE"
         .Japan => "JP"
         .India => "IN"
-    }
-}
-
-pub fn country_name(c: Country) -> str {
-    match c {
-        .Egypt => "Egypt"
-        .Saudi => "Saudi Arabia"
-        .Uae => "UAE"
-        .Usa => "United States"
-        .Uk => "United Kingdom"
-        .Germany => "Germany"
-        .Japan => "Japan"
-        .India => "India"
     }
 }
 
@@ -186,6 +174,7 @@ pub struct YearbookState {
     pub icks: Vec<Goal> = []
     pub memories: Vec<Memory> = []
     pub photos: Vec<PhotoMeta> = []
+    pub photo_dates: Vec<u64> = []
     pub inset_top: f32 = 0.0
     pub inset_bottom: f32 = 0.0
     pub inset_left: f32 = 0.0
@@ -420,8 +409,7 @@ pub fn holidays_for(c: Country) -> Vec<Holiday> {
     }
 }
 
-pub fn holiday_on_for(c: Country, month: u64, day: u64) -> Option<Holiday> {
-    let list = holidays_for(c)
+pub fn find_holiday(list: [Holiday], month: u64, day: u64) -> Option<Holiday> {
     for h in list {
         if h.month == month && h.day == day {
             return .Some(h.clone())
@@ -430,8 +418,15 @@ pub fn holiday_on_for(c: Country, month: u64, day: u64) -> Option<Holiday> {
     .None
 }
 
-pub fn is_holiday_for(c: Country, month: u64, day: u64) -> bool {
-    holiday_on_for(c, month, day) is .Some(_)
+pub fn has_holiday_on(list: [Holiday], month: u64, day: u64) -> bool {
+    find_holiday(list, month, day) is .Some(_)
+}
+
+pub fn has_holiday_in_month(list: [Holiday], month: u64) -> bool {
+    for h in list {
+        if h.month == month { return true }
+    }
+    false
 }
 
 pub fn egypt_holidays() -> Vec<Holiday> {
@@ -458,12 +453,7 @@ pub fn egypt_holidays() -> Vec<Holiday> {
 
 pub fn holiday_on(month: u64, day: u64) -> Option<Holiday> {
     let list = egypt_holidays()
-    for h in list {
-        if h.month == month && h.day == day {
-            return .Some(h.clone())
-        }
-    }
-    .None
+    find_holiday(list.view_of(), month, day)
 }
 
 pub fn is_holiday(month: u64, day: u64) -> bool {
@@ -480,6 +470,55 @@ pub fn YearbookState.new() -> YearbookState {
     s
 }
 
+priv fn toggle_item(mut list: Vec<Goal>, id: u64) -> bool {
+    let i: u64 = 0u64
+    while i < list.len() {
+        if list[i].id == id {
+            list[i].done = !list[i].done
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn update_item(mut list: Vec<Goal>, id: u64, title: str) -> bool {
+    let clean = title.trim()
+    if clean.is_empty() { return false }
+    let i: u64 = 0u64
+    while i < list.len() {
+        if list[i].id == id {
+            list[i].title = clean
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn item_title_for(list: [Goal], id: u64) -> str {
+    for g in list {
+        if g.id == id { return g.title.clone() }
+    }
+    ""
+}
+
+priv fn delete_item(list: [Goal], id: u64) -> Vec<Goal> {
+    let next: Vec<Goal> = []
+    for g in list {
+        if g.id != id { next.push(g.clone()) }
+    }
+    next
+}
+
+priv fn items_done_count(list: [Goal]) -> u64 {
+    let n: u64 = 0u64
+    for g in list {
+        if g.done { n += 1u64 }
+    }
+    n
+}
+
 pub fn YearbookState.add_goal(mut s: YearbookState, title: str, cat: Category) {
     let clean = title.trim()
     if clean.is_empty() { return }
@@ -490,53 +529,24 @@ pub fn YearbookState.add_goal(mut s: YearbookState, title: str, cat: Category) {
 }
 
 pub fn YearbookState.toggle_goal(mut s: YearbookState, id: u64) {
-    let i: u64 = 0u64
-    while i < s.goals.len() {
-        if s.goals[i].id == id {
-            s.goals[i].done = !s.goals[i].done
-            s.dirty = true
-            return
-        }
-        i += 1u64
-    }
+    if toggle_item(mut s.goals, id) { s.dirty = true }
 }
 
 pub fn YearbookState.update_goal(mut s: YearbookState, id: u64, title: str) {
-    let clean = title.trim()
-    if clean.is_empty() { return }
-    let i: u64 = 0u64
-    while i < s.goals.len() {
-        if s.goals[i].id == id {
-            s.goals[i].title = clean
-            s.dirty = true
-            return
-        }
-        i += 1u64
-    }
+    if update_item(mut s.goals, id, title) { s.dirty = true }
 }
 
 pub fn YearbookState.goal_title_for(s: YearbookState, id: u64) -> str {
-    for g in s.goals {
-        if g.id == id { return g.title.clone() }
-    }
-    ""
+    item_title_for(s.goals.view_of(), id)
 }
 
 pub fn YearbookState.delete_goal(mut s: YearbookState, id: u64) {
-    let next: Vec<Goal> = []
-    for g in s.goals {
-        if g.id != id { next.push(g.clone()) }
-    }
-    s.goals = next
+    s.goals = delete_item(s.goals.view_of(), id)
     s.dirty = true
 }
 
 pub fn YearbookState.goals_done_count(s: YearbookState) -> u64 {
-    let n: u64 = 0u64
-    for g in s.goals {
-        if g.done { n += 1u64 }
-    }
-    n
+    items_done_count(s.goals.view_of())
 }
 
 pub fn YearbookState.add_ick(mut s: YearbookState, title: str) {
@@ -549,53 +559,24 @@ pub fn YearbookState.add_ick(mut s: YearbookState, title: str) {
 }
 
 pub fn YearbookState.toggle_ick(mut s: YearbookState, id: u64) {
-    let i: u64 = 0u64
-    while i < s.icks.len() {
-        if s.icks[i].id == id {
-            s.icks[i].done = !s.icks[i].done
-            s.dirty = true
-            return
-        }
-        i += 1u64
-    }
+    if toggle_item(mut s.icks, id) { s.dirty = true }
 }
 
 pub fn YearbookState.update_ick(mut s: YearbookState, id: u64, title: str) {
-    let clean = title.trim()
-    if clean.is_empty() { return }
-    let i: u64 = 0u64
-    while i < s.icks.len() {
-        if s.icks[i].id == id {
-            s.icks[i].title = clean
-            s.dirty = true
-            return
-        }
-        i += 1u64
-    }
+    if update_item(mut s.icks, id, title) { s.dirty = true }
 }
 
 pub fn YearbookState.ick_title_for(s: YearbookState, id: u64) -> str {
-    for g in s.icks {
-        if g.id == id { return g.title.clone() }
-    }
-    ""
+    item_title_for(s.icks.view_of(), id)
 }
 
 pub fn YearbookState.delete_ick(mut s: YearbookState, id: u64) {
-    let next: Vec<Goal> = []
-    for g in s.icks {
-        if g.id != id { next.push(g.clone()) }
-    }
-    s.icks = next
+    s.icks = delete_item(s.icks.view_of(), id)
     s.dirty = true
 }
 
 pub fn YearbookState.icks_done_count(s: YearbookState) -> u64 {
-    let n: u64 = 0u64
-    for g in s.icks {
-        if g.done { n += 1u64 }
-    }
-    n
+    items_done_count(s.icks.view_of())
 }
 
 pub fn YearbookState.save_memory(mut s: YearbookState, month: u64, day: u64, text: str, mood: u64) {
@@ -678,11 +659,55 @@ pub fn YearbookState.photo_for(s: YearbookState, month: u64, day: u64) -> Option
     .None
 }
 
+pub fn photo_date_key(month: u64, day: u64) -> u64 {
+    month * 100u64 + day
+}
+
 pub fn YearbookState.has_photo(s: YearbookState, month: u64, day: u64) -> bool {
+    let key = photo_date_key(month, day)
+    for k in s.photo_dates {
+        if k == key { return true }
+    }
     s.photo_for(month, day) is .Some(_)
 }
 
+pub fn YearbookState.photo_count(s: YearbookState) -> u64 {
+    let n: u64 = s.photo_dates.len()
+    for p in s.photos {
+        let key = photo_date_key(p.month, p.day)
+        let seen = false
+        for k in s.photo_dates {
+            if k == key { seen = true }
+        }
+        if !seen { n += 1u64 }
+    }
+    n
+}
+
+pub fn YearbookState.set_photo_dates(mut s: YearbookState, move dates: Vec<u64>) {
+    s.photo_dates = move dates
+}
+
+pub fn YearbookState.mark_photo_date(mut s: YearbookState, month: u64, day: u64) {
+    let key = photo_date_key(month, day)
+    for k in s.photo_dates {
+        if k == key { return }
+    }
+    s.photo_dates.push(key)
+}
+
+pub fn YearbookState.set_photo_single(mut s: YearbookState, month: u64, day: u64, w: u64, h: u64, image_id: ui.ImageId) -> Vec<ui.ImageId> {
+    s.mark_photo_date(month, day)
+    let old_ids: Vec<ui.ImageId> = []
+    for p in s.photos {
+        old_ids.push(p.image_id)
+    }
+    s.photos = [PhotoMeta { month, day, w, h, image_id }]
+    old_ids
+}
+
 pub fn YearbookState.set_photo(mut s: YearbookState, month: u64, day: u64, w: u64, h: u64, image_id: ui.ImageId) -> Option<ui.ImageId> {
+    s.mark_photo_date(month, day)
     let i: u64 = 0u64
     while i < s.photos.len() {
         if s.photos[i].month == month && s.photos[i].day == day {
@@ -699,6 +724,12 @@ pub fn YearbookState.set_photo(mut s: YearbookState, month: u64, day: u64, w: u6
 }
 
 pub fn YearbookState.remove_photo(mut s: YearbookState, month: u64, day: u64) -> Option<ui.ImageId> {
+    let key = photo_date_key(month, day)
+    let next_dates: Vec<u64> = []
+    for k in s.photo_dates {
+        if k != key { next_dates.push(k) }
+    }
+    s.photo_dates = next_dates
     let removed: Option<ui.ImageId> = .None
     let next: Vec<PhotoMeta> = []
     for p in s.photos {
@@ -795,6 +826,9 @@ pub fn YearbookState.month_has_holiday(s: YearbookState, month: u64) -> bool {
 }
 
 pub fn YearbookState.month_has_photo(s: YearbookState, month: u64) -> bool {
+    for k in s.photo_dates {
+        if (k / 100u64) == month { return true }
+    }
     for p in s.photos {
         if p.month == month { return true }
     }
@@ -806,15 +840,6 @@ pub fn YearbookState.month_has_memory(s: YearbookState, month: u64) -> bool {
         if m.month == month { return true }
     }
     false
-}
-
-pub fn YearbookState.clear_photos(mut s: YearbookState) -> Vec<ui.ImageId> {
-    let old_ids: Vec<ui.ImageId> = []
-    for p in s.photos {
-        old_ids.push(p.image_id)
-    }
-    s.photos = []
-    old_ids
 }
 
 pub fn weekend_idx(w: WeekendMode) -> u32 {
@@ -852,12 +877,7 @@ pub fn YearbookState.active_holidays(s: YearbookState) -> Vec<Holiday> {
 
 pub fn YearbookState.active_holiday_on(s: YearbookState, month: u64, day: u64) -> Option<Holiday> {
     let list = s.active_holidays()
-    for h in list {
-        if h.month == month && h.day == day {
-            return .Some(h.clone())
-        }
-    }
-    .None
+    find_holiday(list.view_of(), month, day)
 }
 
 pub fn YearbookState.is_active_holiday(s: YearbookState, month: u64, day: u64) -> bool {
@@ -912,6 +932,8 @@ pub fn YearbookState.apply_holidays_payload(mut s: YearbookState, text: str) {
 
 pub fn YearbookState.encode_snapshot(s: YearbookState) -> Vec<u8> {
     let out = std.bytes.Bytes.new()
+    let cc = s.country_code_str.replace("\n", " ").replace("|", "/").replace(",", "")
+    let cn = s.country_name_str.replace("\n", " ").replace("|", "/")
     out.push_str("P27V4|")
     out.push_u64(s.sel_month)
     out.push_str(",")
@@ -921,13 +943,18 @@ pub fn YearbookState.encode_snapshot(s: YearbookState) -> Vec<u8> {
     out.push_str(",")
     out.push_u64(s.next_goal_id)
     out.push_str(",")
-    out.push_str(country_code(s.country))
+    out.push_str(cc)
     out.push_str(",")
     out.push_str(weekend_code(s.weekend_mode))
     out.push_str(",")
     out.push_str(if s.week_start_mon { "1" } else { "0" })
     out.push_str(",")
     out.push_u64(s.next_ick_id)
+    out.push_str("\n")
+    out.push_str("C|")
+    out.push_str(cc)
+    out.push_str("|")
+    out.push_str(cn)
     out.push_str("\n")
     for g in s.goals {
         out.push_str("G|")
@@ -978,6 +1005,7 @@ pub fn YearbookState.decode_snapshot(bytes: [u8]) -> YearbookState {
                     s.next_goal_id = std.num.parse_u64(parts[3u64]) ?? 1u64
                 }
                 if parts.len() >= 7u64 {
+                    s.country_code_str = parts[4u64].clone()
                     s.country = country_from_code(parts[4u64])
                     s.weekend_mode = weekend_from_code(parts[5u64])
                     s.week_start_mon = parts[6u64] == "1"
@@ -985,6 +1013,13 @@ pub fn YearbookState.decode_snapshot(bytes: [u8]) -> YearbookState {
                 if parts.len() >= 8u64 {
                     s.next_ick_id = std.num.parse_u64(parts[7u64]) ?? 1u64
                 }
+            }
+        } else if line.starts_with("C|") {
+            let parts = line.split("|")
+            if parts.len() >= 3u64 {
+                s.country_code_str = parts[1u64].clone()
+                s.country_name_str = parts[2u64].clone()
+                s.country = country_from_code(parts[1u64])
             }
         } else if line.starts_with("G|") {
             let parts = line.split("|")
@@ -1083,4 +1118,52 @@ test "calendar navigation step_day, select_month, and jump_today" {
     s.jump_today()
     assert s.sel_month == 1u64 && s.sel_day == 1u64
     assert s.is_at_today()
+}
+
+test "snapshot preserves non-default and non-enum countries" {
+    let s = YearbookState.new()
+    s.apply_settings_payload("FR|1|1|France")
+    let raw = s.encode_snapshot()
+    let restored = YearbookState.decode_snapshot(raw.view_of())
+    assert restored.country_code_str == "FR"
+    assert restored.country_name_str == "France"
+    assert restored.weekend_mode == .SatSun
+    assert restored.week_start_mon
+}
+
+test "settings and holidays payloads validate country match" {
+    let s = YearbookState.new()
+    s.apply_settings_payload("US|1|0|United States")
+    assert s.country_code_str == "US"
+    assert s.country_name_str == "United States"
+    s.apply_holidays_payload("FR\n7|14|Bastille Day\n")
+    assert !s.has_loaded_holidays
+    s.apply_holidays_payload("US\n7|4|Independence Day\n13|1|Bad Month\n")
+    assert s.has_loaded_holidays
+    assert s.loaded_holidays.len() == 1u64
+    assert s.loaded_holidays[0u64].month == 7u64
+    s.apply_settings_payload("EG|0|0|Egypt")
+    assert !s.has_loaded_holidays
+    assert s.loaded_holidays.len() == 0u64
+}
+
+test "can_log_day and day_lock_message across years" {
+    let s = YearbookState.new()
+    assert !s.can_log_day(1u64, 1u64)
+    assert s.day_lock_message(1u64, 1u64) == "Syncing today's date..."
+    s.today_year = 2026u64
+    s.today_month = 12u64
+    s.today_day = 31u64
+    assert !s.can_log_day(12u64, 31u64)
+    assert s.day_lock_message(3u64, 5u64) == "Opens on Mar 5, 2027"
+    s.today_year = 2027u64
+    s.today_month = 5u64
+    s.today_day = 10u64
+    assert s.can_log_day(5u64, 10u64)
+    assert !s.can_log_day(5u64, 9u64)
+    assert s.day_lock_message(5u64, 9u64) == "Past day · locked"
+    assert s.day_lock_message(5u64, 11u64) == "Available on May 11, 2027"
+    s.today_year = 2028u64
+    assert !s.can_log_day(5u64, 10u64)
+    assert s.day_lock_message(5u64, 10u64) == "2027 is archived · read-only"
 }

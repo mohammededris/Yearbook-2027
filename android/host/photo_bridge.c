@@ -7,6 +7,7 @@
 static JavaVM *g_photo_vm = NULL;
 static jclass g_activity_cls = NULL;
 static jmethodID g_open_picker_mid = NULL;
+static jmethodID g_request_photo_mid = NULL;
 static jmethodID g_delete_photo_mid = NULL;
 static jmethodID g_open_goal_dialog_mid = NULL;
 static jmethodID g_open_edit_goal_mid = NULL;
@@ -41,10 +42,11 @@ void yearbook_photo_bridge_init(JavaVM *vm) {
     (*env)->DeleteLocalRef(env, local);
     if (!g_activity_cls) return;
     g_open_picker_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openPhotoPicker", "(II)V");
+    g_request_photo_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "requestPhoto", "(II)V");
     g_delete_photo_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "deletePhoto", "(II)V");
-    g_open_goal_dialog_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openGoalDialog", "(Ljava/lang/String;)V");
-    g_open_edit_goal_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openEditGoalDialog", "(JLjava/lang/String;)V");
-    g_confirm_delete_goal_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "confirmDeleteGoal", "(JLjava/lang/String;)V");
+    g_open_goal_dialog_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openGoalDialog", "(ZLjava/lang/String;)V");
+    g_open_edit_goal_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openEditGoalDialog", "(ZJLjava/lang/String;)V");
+    g_confirm_delete_goal_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "confirmDeleteGoal", "(ZJLjava/lang/String;)V");
     g_open_settings_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openSettingsDialog", "(Ljava/lang/String;II)V");
     g_open_memory_dialog_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openMemoryDialog", "(Ljava/lang/String;IIILjava/lang/String;)V");
     g_confirm_delete_memory_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "confirmDeleteMemory", "(IILjava/lang/String;)V");
@@ -66,126 +68,105 @@ static JNIEnv *yearbook_attach_env(int *did_attach) {
     return env;
 }
 
+#define YB_BEGIN(mid) \
+    do { \
+        if (!g_activity_cls || !(mid)) return; \
+        int did_attach = 0; \
+        JNIEnv *env = yearbook_attach_env(&did_attach); \
+        if (!env) return;
+
+#define YB_END() \
+        if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env); \
+        if (did_attach) (*g_photo_vm)->DetachCurrentThread(g_photo_vm); \
+    } while (0)
+
 __attribute__((visibility("default")))
 void yearbook_open_photo_picker(uint32_t month, uint32_t day) {
-    if (!g_activity_cls || !g_open_picker_mid) return;
-    int did_attach = 0;
-    JNIEnv *env = yearbook_attach_env(&did_attach);
-    if (!env) return;
+    YB_BEGIN(g_open_picker_mid)
     (*env)->CallStaticVoidMethod(env, g_activity_cls, g_open_picker_mid, (jint)month, (jint)day);
-    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-    if (did_attach) (*g_photo_vm)->DetachCurrentThread(g_photo_vm);
+    YB_END();
+}
+
+__attribute__((visibility("default")))
+void yearbook_request_photo(uint32_t month, uint32_t day) {
+    YB_BEGIN(g_request_photo_mid)
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_request_photo_mid, (jint)month, (jint)day);
+    YB_END();
 }
 
 __attribute__((visibility("default")))
 void yearbook_delete_photo(uint32_t month, uint32_t day) {
-    if (!g_activity_cls || !g_delete_photo_mid) return;
-    int did_attach = 0;
-    JNIEnv *env = yearbook_attach_env(&did_attach);
-    if (!env) return;
+    YB_BEGIN(g_delete_photo_mid)
     (*env)->CallStaticVoidMethod(env, g_activity_cls, g_delete_photo_mid, (jint)month, (jint)day);
-    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-    if (did_attach) (*g_photo_vm)->DetachCurrentThread(g_photo_vm);
+    YB_END();
 }
 
 __attribute__((visibility("default")))
-void yearbook_open_goal_dialog(const uint8_t *prefill, uint64_t len) {
-    if (!g_activity_cls || !g_open_goal_dialog_mid) return;
-    int did_attach = 0;
-    JNIEnv *env = yearbook_attach_env(&did_attach);
-    if (!env) return;
+void yearbook_open_goal_dialog(uint32_t is_ick, const uint8_t *prefill, uint64_t len) {
+    YB_BEGIN(g_open_goal_dialog_mid)
     jstring js = yearbook_new_jstring(env, prefill, len);
-    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_open_goal_dialog_mid, js);
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_open_goal_dialog_mid, (jboolean)(is_ick ? JNI_TRUE : JNI_FALSE), js);
     if (js) (*env)->DeleteLocalRef(env, js);
-    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-    if (did_attach) (*g_photo_vm)->DetachCurrentThread(g_photo_vm);
+    YB_END();
 }
 
 __attribute__((visibility("default")))
-void yearbook_open_edit_goal_dialog(uint64_t id, const uint8_t *title, uint64_t len) {
-    if (!g_activity_cls || !g_open_edit_goal_mid) return;
-    int did_attach = 0;
-    JNIEnv *env = yearbook_attach_env(&did_attach);
-    if (!env) return;
+void yearbook_open_edit_goal_dialog(uint32_t is_ick, uint64_t id, const uint8_t *title, uint64_t len) {
+    YB_BEGIN(g_open_edit_goal_mid)
     jstring js = yearbook_new_jstring(env, title, len);
-    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_open_edit_goal_mid, (jlong)id, js);
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_open_edit_goal_mid, (jboolean)(is_ick ? JNI_TRUE : JNI_FALSE), (jlong)id, js);
     if (js) (*env)->DeleteLocalRef(env, js);
-    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-    if (did_attach) (*g_photo_vm)->DetachCurrentThread(g_photo_vm);
+    YB_END();
 }
 
 __attribute__((visibility("default")))
-void yearbook_confirm_delete_goal(uint64_t id, const uint8_t *title, uint64_t len) {
-    if (!g_activity_cls || !g_confirm_delete_goal_mid) return;
-    int did_attach = 0;
-    JNIEnv *env = yearbook_attach_env(&did_attach);
-    if (!env) return;
+void yearbook_confirm_delete_goal(uint32_t is_ick, uint64_t id, const uint8_t *title, uint64_t len) {
+    YB_BEGIN(g_confirm_delete_goal_mid)
     jstring js = yearbook_new_jstring(env, title, len);
-    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_confirm_delete_goal_mid, (jlong)id, js);
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_confirm_delete_goal_mid, (jboolean)(is_ick ? JNI_TRUE : JNI_FALSE), (jlong)id, js);
     if (js) (*env)->DeleteLocalRef(env, js);
-    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-    if (did_attach) (*g_photo_vm)->DetachCurrentThread(g_photo_vm);
+    YB_END();
 }
 
 __attribute__((visibility("default")))
 void yearbook_open_settings(const uint8_t *code, uint64_t len, uint32_t weekend, uint32_t week_start) {
-    if (!g_activity_cls || !g_open_settings_mid) return;
-    int did_attach = 0;
-    JNIEnv *env = yearbook_attach_env(&did_attach);
-    if (!env) return;
+    YB_BEGIN(g_open_settings_mid)
     jstring js = yearbook_new_jstring(env, code, len);
     (*env)->CallStaticVoidMethod(env, g_activity_cls, g_open_settings_mid, js, (jint)weekend, (jint)week_start);
     if (js) (*env)->DeleteLocalRef(env, js);
-    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-    if (did_attach) (*g_photo_vm)->DetachCurrentThread(g_photo_vm);
+    YB_END();
 }
 
 __attribute__((visibility("default")))
 void yearbook_open_memory_dialog(const uint8_t *title, uint64_t tlen, uint32_t month, uint32_t day, uint32_t mood, const uint8_t *prefill, uint64_t plen) {
-    if (!g_activity_cls || !g_open_memory_dialog_mid) return;
-    int did_attach = 0;
-    JNIEnv *env = yearbook_attach_env(&did_attach);
-    if (!env) return;
+    YB_BEGIN(g_open_memory_dialog_mid)
     jstring jt = yearbook_new_jstring(env, title, tlen);
     jstring jp = yearbook_new_jstring(env, prefill, plen);
     (*env)->CallStaticVoidMethod(env, g_activity_cls, g_open_memory_dialog_mid, jt, (jint)month, (jint)day, (jint)mood, jp);
     if (jt) (*env)->DeleteLocalRef(env, jt);
     if (jp) (*env)->DeleteLocalRef(env, jp);
-    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-    if (did_attach) (*g_photo_vm)->DetachCurrentThread(g_photo_vm);
+    YB_END();
 }
 
 __attribute__((visibility("default")))
 void yearbook_confirm_delete_memory(uint32_t month, uint32_t day, const uint8_t *label, uint64_t llen) {
-    if (!g_activity_cls || !g_confirm_delete_memory_mid) return;
-    int did_attach = 0;
-    JNIEnv *env = yearbook_attach_env(&did_attach);
-    if (!env) return;
+    YB_BEGIN(g_confirm_delete_memory_mid)
     jstring jl = yearbook_new_jstring(env, label, llen);
     (*env)->CallStaticVoidMethod(env, g_activity_cls, g_confirm_delete_memory_mid, (jint)month, (jint)day, jl);
     if (jl) (*env)->DeleteLocalRef(env, jl);
-    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-    if (did_attach) (*g_photo_vm)->DetachCurrentThread(g_photo_vm);
+    YB_END();
 }
 
 __attribute__((visibility("default")))
 void yearbook_set_theme(uint32_t dark) {
-    if (!g_activity_cls || !g_set_theme_mid) return;
-    int did_attach = 0;
-    JNIEnv *env = yearbook_attach_env(&did_attach);
-    if (!env) return;
+    YB_BEGIN(g_set_theme_mid)
     (*env)->CallStaticVoidMethod(env, g_activity_cls, g_set_theme_mid, (jboolean)(dark ? JNI_TRUE : JNI_FALSE));
-    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-    if (did_attach) (*g_photo_vm)->DetachCurrentThread(g_photo_vm);
+    YB_END();
 }
 
 __attribute__((visibility("default")))
 void yearbook_export_video(uint32_t month_filter) {
-    if (!g_activity_cls || !g_export_video_mid) return;
-    int did_attach = 0;
-    JNIEnv *env = yearbook_attach_env(&did_attach);
-    if (!env) return;
+    YB_BEGIN(g_export_video_mid)
     (*env)->CallStaticVoidMethod(env, g_activity_cls, g_export_video_mid, (jint)month_filter);
-    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-    if (did_attach) (*g_photo_vm)->DetachCurrentThread(g_photo_vm);
+    YB_END();
 }

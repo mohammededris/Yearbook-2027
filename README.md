@@ -10,7 +10,7 @@
   <img alt="Platform" src="https://img.shields.io/badge/Android-API%2028%E2%80%9334-1D4ED8?style=flat-square&logo=android&logoColor=white" />
   <img alt="Language" src="https://img.shields.io/badge/Blood-cdylib%20(arm64)-0F766E?style=flat-square" />
   <img alt="UI" src="https://img.shields.io/badge/UI-Vulkan%20%2B%20Light%2FDark-0F172A?style=flat-square" />
-  <img alt="Version" src="https://img.shields.io/badge/version-1.1.0-C2410C?style=flat-square" />
+  <img alt="Version" src="https://img.shields.io/badge/version-1.1.1-C2410C?style=flat-square" />
 </p>
 
 <p align="center">
@@ -105,7 +105,7 @@ Output: `build/android/yearbook2027.apk` (~1.6 MB, debug-signed for `arm64-v8a`)
 ## Storage & Exports
 
 - **App State & Settings:** Stored locally in Android `SharedPreferences("yearbook2027")` and encoded state snapshots.
-- **Daily Selfies:** Saved both in app storage (for fast timelapse export and reload) and in `Pictures/Yearbook2027/`.
+- **Daily Selfies:** Saved in app-private storage (`selfies/full` and `selfies/thumb`) for fast timelapse export and reload.
 - **Exported Videos:** Saved as MP4 files in `Movies/Yearbook2027/` (`Yearbook2027_<Month|Year>_<...>.mp4`).
 
 ---

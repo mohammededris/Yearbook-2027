@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
+import java.util.Calendar;
+
 public class SelfieReminderReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -21,7 +23,8 @@ public class SelfieReminderReceiver extends BroadcastReceiver {
             int minute = intent.getIntExtra(SelfieReminderScheduler.EXTRA_MINUTE, 0);
 
             if (SelfieReminderScheduler.isEnabled(context)) {
-                if (!SelfieReminderScheduler.hasTodaySelfie(context)) {
+                int year = Calendar.getInstance().get(Calendar.YEAR);
+                if (year == 2027 && !SelfieReminderScheduler.hasTodaySelfie(context)) {
                     SelfieReminderScheduler.showReminderNotification(context, hour);
                 }
                 SelfieReminderScheduler.scheduleSlot(context, slot, hour, minute, true);

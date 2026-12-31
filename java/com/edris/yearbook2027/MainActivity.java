@@ -11,12 +11,10 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.media.ExifInterface;
 import android.media.MediaCodec;
@@ -81,6 +79,7 @@ public class MainActivity extends Activity {
     private static final int EV_SAVE_MEMORY = 1007;
     private static final int EV_DELETE_MEMORY = 1008;
     private static final int EV_TODAY = 1009;
+    private static final int EV_PHOTO_DATES = 1010;
 
     private static final String[] MONTH_NAMES = {
         "", "January", "February", "March", "April", "May", "June",
@@ -139,12 +138,12 @@ public class MainActivity extends Activity {
         mView.setDarkStatusBarIcons(true);
         setContentView(mView);
 
-        // Reload any saved daily selfies asynchronously after first attach.
-        new Thread(this::loadAllSavedPhotos, "yearbook-photos").start();
-        // Reload persisted region settings and test-unlock toggle if previously chosen.
-        new Thread(this::loadSavedSettings, "yearbook-settings").start();
-        // Send today's real local date so Blood enforces same-day photo/memory logging.
-        new Thread(this::postTodayDateDelayed, "yearbook-today").start();
+        // Schedule initial sync once BloodView is attached/laid out.
+        mView.post(() -> {
+            postTodayDate();
+            new Thread(this::loadSavedSettings, "yearbook-settings").start();
+            new Thread(this::loadPhotoDates, "yearbook-photo-dates").start();
+        });
 
         // Ensure daily selfie reminders are scheduled (default: 3 times a day).
         SelfieReminderScheduler.scheduleAll(this);
@@ -165,6 +164,9 @@ public class MainActivity extends Activity {
         }
         intent.removeExtra(SelfieReminderScheduler.EXTRA_OPEN_SELFIE);
         java.util.Calendar cal = java.util.Calendar.getInstance();
+        if (cal.get(java.util.Calendar.YEAR) != 2027) {
+            return;
+        }
         int m = cal.get(java.util.Calendar.MONTH) + 1;
         int d = cal.get(java.util.Calendar.DAY_OF_MONTH);
         mView.postDelayed(() -> openPhotoPicker(m, d), 250);
@@ -220,14 +222,6 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void postTodayDateDelayed() {
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException ignored) {
-        }
-        postTodayDate();
-    }
-
     private void postTodayDate() {
         if (mView == null) return;
         java.util.Calendar cal = java.util.Calendar.getInstance();
@@ -244,10 +238,6 @@ public class MainActivity extends Activity {
     }
 
     private void loadSavedSettings() {
-        try {
-            Thread.sleep(150);
-        } catch (InterruptedException ignored) {
-        }
         android.content.SharedPreferences sp = getSharedPreferences("yearbook2027", MODE_PRIVATE);
         if (!sp.contains("country")) return;
         String code = sp.getString("country", "EG");
@@ -280,10 +270,16 @@ public class MainActivity extends Activity {
             File cache = holidayCacheFile(cc);
             String lines = null;
             if (cache.exists()) {
-                try (InputStream is = new java.io.FileInputStream(cache)) {
-                    byte[] data = new byte[(int) cache.length()];
-                    int n = is.read(data);
-                    if (n > 0) lines = new String(data, 0, n, StandardCharsets.UTF_8);
+                try (InputStream is = new java.io.FileInputStream(cache);
+                     java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream()) {
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        baos.write(buf, 0, n);
+                    }
+                    if (baos.size() > 0) {
+                        lines = baos.toString(StandardCharsets.UTF_8.name());
+                    }
                 } catch (Throwable ignored) {
                 }
             }
@@ -734,18 +730,27 @@ public class MainActivity extends Activity {
         }
     }
 
-    public static void openGoalDialog(String prefill) {
+    private static void putLongLe(byte[] dst, int offset, long val) {
+        for (int i = 0; i < 8; i++) {
+            dst[offset + i] = (byte) ((val >> (8 * i)) & 0xFFL);
+        }
+    }
+
+    private static void openTextDialog(
+        String title, String hint, String positiveLabel, String initial,
+        java.util.function.Consumer<String> onSubmit
+    ) {
         MainActivity act = sInstance.get();
         if (act == null) return;
         act.runOnUiThread(() -> {
             android.content.Context dctx = dialogCtx(act);
             final EditText input = new EditText(dctx);
-            input.setHint("Write your 2027 goal...");
+            input.setHint(hint);
             input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
             input.setSingleLine(true);
-            if (prefill != null && !prefill.isEmpty()) {
-                input.setText(prefill);
-                input.setSelection(prefill.length());
+            if (initial != null && !initial.isEmpty()) {
+                input.setText(initial);
+                input.setSelection(initial.length());
             }
 
             FrameLayout wrap = new FrameLayout(dctx);
@@ -755,12 +760,12 @@ public class MainActivity extends Activity {
             wrap.addView(input);
 
             AlertDialog dialog = new AlertDialog.Builder(dctx)
-                .setTitle("New 2027 Goal")
+                .setTitle(title)
                 .setView(wrap)
-                .setPositiveButton("Add", (d, which) -> {
+                .setPositiveButton(positiveLabel, (d, which) -> {
                     String text = input.getText().toString().trim();
                     if (!text.isEmpty() && act.mView != null) {
-                        act.mView.postEvent(EV_ADD_GOAL, text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        onSubmit.accept(text);
                     }
                 })
                 .setNegativeButton("Cancel", null)
@@ -775,68 +780,52 @@ public class MainActivity extends Activity {
         });
     }
 
-    public static void openEditGoalDialog(long id, String currentTitle) {
-        MainActivity act = sInstance.get();
-        if (act == null) return;
-        act.runOnUiThread(() -> {
-            android.content.Context dctx = dialogCtx(act);
-            final EditText input = new EditText(dctx);
-            input.setHint("Update your goal...");
-            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-            input.setSingleLine(true);
-            String initial = currentTitle == null ? "" : currentTitle;
-            input.setText(initial);
-            input.setSelection(initial.length());
-
-            FrameLayout wrap = new FrameLayout(dctx);
-            int padH = Math.round(20 * act.getResources().getDisplayMetrics().density);
-            int padV = Math.round(8 * act.getResources().getDisplayMetrics().density);
-            wrap.setPadding(padH, padV, padH, 0);
-            wrap.addView(input);
-
-            AlertDialog dialog = new AlertDialog.Builder(dctx)
-                .setTitle("Edit Goal")
-                .setView(wrap)
-                .setPositiveButton("Save", (d, which) -> {
-                    String text = input.getText().toString().trim();
-                    if (!text.isEmpty() && act.mView != null) {
-                        byte[] utf8 = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                        byte[] payload = new byte[8 + utf8.length];
-                        for (int i = 0; i < 8; i++) {
-                            payload[i] = (byte) ((id >> (8 * i)) & 0xFFL);
-                        }
-                        System.arraycopy(utf8, 0, payload, 8, utf8.length);
-                        act.mView.postEvent(EV_EDIT_GOAL, payload);
-                    }
-                })
-                .setNegativeButton("Cancel", null)
-                .create();
-
-            Window w = dialog.getWindow();
-            if (w != null) {
-                w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-            }
-            dialog.show();
-            input.requestFocus();
+    public static void openGoalDialog(boolean isIck, String prefill) {
+        String title = isIck ? "New 2027 Ick" : "New 2027 Goal";
+        String hint = isIck ? "Write a habit to leave behind..." : "Write your 2027 goal...";
+        openTextDialog(title, hint, "Add", prefill, text -> {
+            MainActivity act = sInstance.get();
+            if (act == null || act.mView == null) return;
+            byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+            byte[] payload = new byte[1 + utf8.length];
+            payload[0] = (byte) (isIck ? 1 : 0);
+            System.arraycopy(utf8, 0, payload, 1, utf8.length);
+            act.mView.postEvent(EV_ADD_GOAL, payload);
         });
     }
 
-    public static void confirmDeleteGoal(long id, String title) {
+    public static void openEditGoalDialog(boolean isIck, long id, String currentTitle) {
+        String title = isIck ? "Edit Ick" : "Edit Goal";
+        String hint = isIck ? "Update your ick..." : "Update your goal...";
+        openTextDialog(title, hint, "Save", currentTitle, text -> {
+            MainActivity act = sInstance.get();
+            if (act == null || act.mView == null) return;
+            byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+            byte[] payload = new byte[9 + utf8.length];
+            payload[0] = (byte) (isIck ? 1 : 0);
+            putLongLe(payload, 1, id);
+            System.arraycopy(utf8, 0, payload, 9, utf8.length);
+            act.mView.postEvent(EV_EDIT_GOAL, payload);
+        });
+    }
+
+    public static void confirmDeleteGoal(boolean isIck, long id, String title) {
         MainActivity act = sInstance.get();
         if (act == null) return;
+        String noun = isIck ? "Ick" : "Goal";
+        String nounLower = isIck ? "ick" : "goal";
         act.runOnUiThread(() -> {
             String msg = (title == null || title.isEmpty())
-                ? "Are you sure you want to delete this goal?"
+                ? "Are you sure you want to delete this " + nounLower + "?"
                 : "Delete \"" + title + "\"?";
             new AlertDialog.Builder(dialogCtx(act))
-                .setTitle("Delete Goal")
+                .setTitle("Delete " + noun)
                 .setMessage(msg)
                 .setPositiveButton("Delete", (d, which) -> {
                     if (act.mView != null) {
-                        byte[] payload = new byte[8];
-                        for (int i = 0; i < 8; i++) {
-                            payload[i] = (byte) ((id >> (8 * i)) & 0xFFL);
-                        }
+                        byte[] payload = new byte[9];
+                        payload[0] = (byte) (isIck ? 1 : 0);
+                        putLongLe(payload, 1, id);
                         act.mView.postEvent(EV_DELETE_GOAL, payload);
                     }
                 })
@@ -957,15 +946,23 @@ public class MainActivity extends Activity {
     private void saveSelfieDual(Bitmap raw, int month, int day) {
         Bitmap full = scaleDown(raw, FULL_MAX, FULL_MAX);
         Bitmap thumb = scaleDown(full, MAX_W, MAX_H);
-        try (FileOutputStream fos = new FileOutputStream(selfieFullFile(month, day))) {
-            full.compress(Bitmap.CompressFormat.JPEG, 86, fos);
-        } catch (Throwable ignored) {
+        boolean ok = false;
+        try (FileOutputStream fosFull = new FileOutputStream(selfieFullFile(month, day));
+             FileOutputStream fosThumb = new FileOutputStream(selfieThumbFile(month, day))) {
+            ok = full.compress(Bitmap.CompressFormat.JPEG, 86, fosFull)
+                && thumb.compress(Bitmap.CompressFormat.JPEG, 82, fosThumb);
+        } catch (Throwable e) {
+            ok = false;
         }
-        try (FileOutputStream fos = new FileOutputStream(selfieThumbFile(month, day))) {
-            thumb.compress(Bitmap.CompressFormat.JPEG, 82, fos);
-        } catch (Throwable ignored) {
+        if (ok) {
+            postBitmapToBlood(month, day, thumb);
+        } else {
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    Toast.makeText(this, "Could not save selfie to storage", Toast.LENGTH_LONG).show();
+                }
+            });
         }
-        postBitmapToBlood(month, day, thumb);
         if (thumb != full) thumb.recycle();
         if (full != raw) full.recycle();
     }
@@ -1037,26 +1034,44 @@ public class MainActivity extends Activity {
         return Bitmap.createBitmap(src, 0, 0, src.getWidth(), src.getHeight(), m, true);
     }
 
-    private void loadAllSavedPhotos() {
-        try {
-            Thread.sleep(250);
-        } catch (InterruptedException ignored) {
+    private void loadPhotoDates() {
+        if (mView == null) return;
+        Set<Integer> keys = new HashSet<>();
+        collectPhotoDates(selfieThumbDir(), keys);
+        collectPhotoDates(photoDir(), keys);
+        byte[] payload = new byte[keys.size() * 2];
+        int idx = 0;
+        for (int key : keys) {
+            payload[idx++] = (byte) ((key / 100) & 0xFF);
+            payload[idx++] = (byte) ((key % 100) & 0xFF);
         }
-        Set<String> loaded = new HashSet<>();
-        File[] thumbs = selfieThumbDir().listFiles();
-        if (thumbs != null) {
-            for (File f : thumbs) {
-                if (loadThumbFile(f)) loaded.add(f.getName());
+        mView.postEvent(EV_PHOTO_DATES, payload);
+    }
+
+    private static void collectPhotoDates(File dir, Set<Integer> out) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            String name = f.getName();
+            if (!matchesSelfieName(name, 0) || f.length() <= 0) continue;
+            try {
+                int month = Integer.parseInt(name.substring(5, 7));
+                int day = Integer.parseInt(name.substring(8, 10));
+                out.add(month * 100 + day);
+            } catch (Throwable ignored) {
             }
         }
-        File[] legacy = photoDir().listFiles();
-        if (legacy != null) {
-            for (File f : legacy) {
-                if (!loaded.contains(f.getName())) {
-                    loadThumbFile(f);
-                }
+    }
+
+    public static void requestPhoto(int month, int day) {
+        MainActivity act = sInstance.get();
+        if (act == null || act.mView == null) return;
+        new Thread(() -> {
+            File thumb = act.selfieThumbFile(month, day);
+            if (!act.loadThumbFile(thumb)) {
+                act.loadThumbFile(act.photoFile(month, day));
             }
-        }
+        }, "yearbook-photo-load").start();
     }
 
     private boolean loadThumbFile(File f) {

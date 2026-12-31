@@ -21,6 +21,7 @@ Package {
             "blood_android_register_view",
             "yearbook_photo_bridge_init",
             "yearbook_open_photo_picker",
+            "yearbook_request_photo",
             "yearbook_delete_photo",
             "yearbook_open_goal_dialog",
             "yearbook_open_edit_goal_dialog",
