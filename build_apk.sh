@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [ -z "${JAVA_HOME:-}" ]; then
+  if [ -d "$HOME/.local/jdk" ]; then
+    JAVA_HOME="$HOME/.local/jdk"
+  elif [ -d "$HOME/.local.old/jdk" ]; then
+    JAVA_HOME="$HOME/.local.old/jdk"
+  fi
+fi
 export JAVA_HOME="${JAVA_HOME:-$HOME/.local/jdk}"
 export PATH="$HOME/.blood/bin:$JAVA_HOME/bin:$PATH"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"

@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_PHOTO = 4201;
     private static final int REQ_TAKE_PHOTO = 4202;
     private static final int REQ_POST_NOTIF = 4203;
+    private static final int REQ_IMPORT_DB = 4204;
     private static final int EV_PHOTO_LOADED = 1001;
     private static final int EV_ADD_GOAL = 1002;
     private static final int EV_EDIT_GOAL = 1003;
@@ -85,6 +86,7 @@ public class MainActivity extends Activity {
     private static final int EV_DELETE_TIMELAPSE = 1013;
     private static final int EV_TL_ONBOARD_STATE = 1014;
     private static final int EV_TIMELAPSES_LOADED = 1015;
+    private static final int EV_IMPORT_SNAPSHOT = 1016;
     private static final String KEY_TL_ONBOARD_DONE = "tl_onboard_done";
     private static final String KEY_TIMELAPSES = "custom_timelapses";
 
@@ -367,7 +369,7 @@ public class MainActivity extends Activity {
         }, "yearbook-holidays-" + code).start();
     }
 
-    public static void openSettingsDialog(String currentCode, int currentWeekend, int currentWeekStart) {
+    public static void openSettingsDialog(String currentCode, int currentWeekend, int currentWeekStart, String snapshot) {
         MainActivity act = sInstance.get();
         if (act == null) return;
         act.runOnUiThread(() -> {
@@ -523,6 +525,37 @@ public class MainActivity extends Activity {
             });
             rebuildTimeRows.run();
 
+            // ── Data & Backup ─────────────────────────────────────────────────
+            View exportDivider = new View(dctx);
+            LinearLayout.LayoutParams expDivLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, Math.round(1 * density)));
+            expDivLp.setMargins(0, Math.round(16 * density), 0, Math.round(10 * density));
+            exportDivider.setLayoutParams(expDivLp);
+            exportDivider.setBackgroundColor(sDarkMode ? Color.parseColor("#2D333B") : Color.parseColor("#D8DEE4"));
+            container.addView(exportDivider);
+
+            TextView exportLabel = new TextView(dctx);
+            exportLabel.setText("Data & Backup");
+            exportLabel.setPadding(0, 0, 0, Math.round(6 * density));
+            container.addView(exportLabel);
+
+            Button exportBtn = new Button(dctx);
+            exportBtn.setAllCaps(false);
+            exportBtn.setText("Export database...");
+            exportBtn.setOnClickListener(v -> act.openExportDatabaseDialog(snapshot == null ? "" : snapshot));
+            container.addView(exportBtn);
+
+            final AlertDialog[] settingsDialogRef = new AlertDialog[1];
+            Button importBtn = new Button(dctx);
+            importBtn.setAllCaps(false);
+            importBtn.setText("Import backup...");
+            importBtn.setOnClickListener(v -> act.openImportDatabaseDialog(() -> {
+                if (settingsDialogRef[0] != null && settingsDialogRef[0].isShowing()) {
+                    settingsDialogRef[0].dismiss();
+                }
+            }));
+            container.addView(importBtn);
+
             ScrollView scroll = new ScrollView(dctx);
             scroll.addView(container);
 
@@ -542,7 +575,7 @@ public class MainActivity extends Activity {
                 public void onNothingSelected(AdapterView<?> parent) {}
             });
 
-            new AlertDialog.Builder(dctx)
+            settingsDialogRef[0] = new AlertDialog.Builder(dctx)
                 .setTitle("Settings")
                 .setView(scroll)
                 .setPositiveButton("Apply", (d, which) -> {
@@ -1067,6 +1100,12 @@ public class MainActivity extends Activity {
             if (requestCode == REQ_TAKE_PHOTO) cleanupPendingCameraUri();
             return;
         }
+        if (requestCode == REQ_IMPORT_DB && data != null) {
+            Uri uri = data.getData();
+            if (uri == null) return;
+            handleImportUri(uri);
+            return;
+        }
         final int tlId = mPendingTlId;
         final int month = mPendingMonth;
         final int day = mPendingDay;
@@ -1260,6 +1299,175 @@ public class MainActivity extends Activity {
         share.putExtra(Intent.EXTRA_STREAM, uri);
         share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         startActivity(Intent.createChooser(share, chooserTitle));
+    }
+
+    // ── Data & Backup (delegated to BackupManager) ────────────────────────────
+
+    private void openImportDatabaseDialog(Runnable onStartPicker) {
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(dialogCtx(this))
+            .setTitle("Import backup")
+            .setMessage("Choose a Yearbook 2027 backup file (.zip, .json, or .p27v5). This will replace your current goals, icks, memories, timelapses, and settings.")
+            .setPositiveButton("Choose file", (d, w) -> {
+                if (onStartPicker != null) onStartPicker.run();
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
+                    "application/zip",
+                    "application/x-zip-compressed",
+                    "application/json",
+                    "text/plain",
+                    "application/octet-stream"
+                });
+                startActivityForResult(intent, REQ_IMPORT_DB);
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void handleImportUri(Uri uri) {
+        AlertDialog prog = new AlertDialog.Builder(dialogCtx(this))
+            .setTitle("Importing backup")
+            .setMessage("Restoring your data and photos...")
+            .setCancelable(false)
+            .create();
+        prog.show();
+
+        new Thread(() -> {
+            try {
+                BackupManager.ImportResult res = BackupManager.importBackup(this, uri);
+                BackupManager.SnapshotMeta meta = res.meta;
+                getSharedPreferences("yearbook2027", MODE_PRIVATE).edit()
+                    .putString("country", meta.countryCode)
+                    .putInt("weekend", meta.weekendIndex())
+                    .putInt("weekStart", meta.weekStartIndex())
+                    .putBoolean(KEY_TL_ONBOARD_DONE, meta.onboardDone)
+                    .putString(KEY_TIMELAPSES, meta.timelapsesPayload())
+                    .apply();
+
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (prog.isShowing()) prog.dismiss();
+                    if (mView != null) {
+                        // Blood sets pending_request_tl_dates = true, so photo dates reload once.
+                        mView.postEvent(EV_IMPORT_SNAPSHOT, res.snapshot.getBytes(StandardCharsets.UTF_8));
+                    }
+                    fetchOrLoadHolidays(meta.countryCode);
+
+                    StringBuilder summary = new StringBuilder();
+                    summary.append("Goals: ").append(meta.goalCount).append("\n");
+                    summary.append("Icks: ").append(meta.ickCount).append("\n");
+                    summary.append("Memories: ").append(meta.memCount).append("\n");
+                    summary.append("Timelapses: ").append(meta.tlCount);
+                    if (res.photosRestored > 0) summary.append("\nPhotos restored: ").append(res.photosRestored);
+                    if (res.holidaysRestored > 0) summary.append("\nHoliday caches: ").append(res.holidaysRestored);
+                    if (res.remindersRestored) summary.append("\nReminders: restored");
+
+                    new AlertDialog.Builder(dialogCtx(this))
+                        .setTitle("Import complete!")
+                        .setMessage(summary.toString())
+                        .setPositiveButton("Done", null)
+                        .show();
+                });
+            } catch (Throwable e) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (prog.isShowing()) prog.dismiss();
+                    Toast.makeText(this, "Import failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        }, "yearbook-db-import").start();
+    }
+
+    private void openExportDatabaseDialog(String snapshot) {
+        if (isFinishing() || isDestroyed()) return;
+        String[] options = new String[] {
+            "JSON (goals, icks, memories, settings)",
+            "Snapshot (.p27v5 raw format)",
+            "Full backup ZIP (data + all photos)"
+        };
+        new AlertDialog.Builder(dialogCtx(this))
+            .setTitle("Export database")
+            .setItems(options, (d, which) -> exportDatabase(which, snapshot == null ? "" : snapshot))
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void exportDatabase(int mode, String snapshot) {
+        AlertDialog prog = new AlertDialog.Builder(dialogCtx(this))
+            .setTitle("Exporting database")
+            .setMessage(mode == 2 ? "Bundling data and photos..." : "Preparing export file...")
+            .setCancelable(false)
+            .create();
+        prog.show();
+
+        new Thread(() -> {
+            try {
+                BackupManager.ExportResult res = BackupManager.exportDatabase(this, mode, snapshot);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (prog.isShowing()) prog.dismiss();
+                    if (res.savedUri != null) {
+                        new AlertDialog.Builder(dialogCtx(this))
+                            .setTitle("Export ready!")
+                            .setMessage("Saved to Downloads/Yearbook2027/" + res.fileName)
+                            .setPositiveButton("Share", (d, w) -> shareUri(res.savedUri, res.mime, "Share Yearbook 2027 export"))
+                            .setNegativeButton("Done", null)
+                            .show();
+                    } else if (res.fallbackPath != null) {
+                        new AlertDialog.Builder(dialogCtx(this))
+                            .setTitle("Export ready!")
+                            .setMessage("Saved to " + res.fallbackPath)
+                            .setPositiveButton("Done", null)
+                            .show();
+                    } else {
+                        Toast.makeText(this, "Could not save export file", Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (Throwable e) {
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (prog.isShowing()) prog.dismiss();
+                    Toast.makeText(this, "Export failed: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        }, "yearbook-db-export").start();
+    }
+
+    static Uri saveToMediaStore(android.content.Context ctx, Uri collection, String relPath, File src, String fileName, String mime) {
+        if (collection == null) return null;
+        Uri uri = null;
+        try {
+            ContentValues cv = new ContentValues();
+            cv.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+            cv.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            if (Build.VERSION.SDK_INT >= 29) {
+                cv.put(MediaStore.MediaColumns.RELATIVE_PATH, relPath);
+                cv.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            }
+            uri = ctx.getContentResolver().insert(collection, cv);
+            if (uri == null) return null;
+            try (java.io.FileInputStream fis = new java.io.FileInputStream(src);
+                 java.io.OutputStream os = ctx.getContentResolver().openOutputStream(uri)) {
+                if (os == null) {
+                    try { ctx.getContentResolver().delete(uri, null, null); } catch (Throwable ignored) {}
+                    return null;
+                }
+                BackupManager.copyStream(fis, os, 0);
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                cv.clear();
+                cv.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                ctx.getContentResolver().update(uri, cv, null, null);
+            }
+            return uri;
+        } catch (Throwable ignored) {
+            if (uri != null) {
+                try { ctx.getContentResolver().delete(uri, null, null); } catch (Throwable ignored2) {}
+            }
+            return null;
+        }
     }
 
     // ── Year-End & Monthly Selfie Video Exporter (MediaCodec H.264 MP4) ───────
@@ -1527,39 +1735,14 @@ public class MainActivity extends Activity {
     }
 
     private Uri saveMp4ToGallery(File mp4, String fileName) {
-        Uri uri = null;
-        try {
-            ContentValues cv = new ContentValues();
-            cv.put(MediaStore.Video.Media.DISPLAY_NAME, fileName);
-            cv.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
-            if (Build.VERSION.SDK_INT >= 29) {
-                cv.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Yearbook2027");
-                cv.put(MediaStore.Video.Media.IS_PENDING, 1);
-            }
-            uri = getContentResolver().insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cv);
-            if (uri == null) return null;
-            try (java.io.FileInputStream fis = new java.io.FileInputStream(mp4);
-                 java.io.OutputStream os = getContentResolver().openOutputStream(uri)) {
-                if (os == null) {
-                    try { getContentResolver().delete(uri, null, null); } catch (Throwable ignored) {}
-                    return null;
-                }
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = fis.read(buf)) > 0) os.write(buf, 0, n);
-            }
-            if (Build.VERSION.SDK_INT >= 29) {
-                cv.clear();
-                cv.put(MediaStore.Video.Media.IS_PENDING, 0);
-                getContentResolver().update(uri, cv, null, null);
-            }
-            return uri;
-        } catch (Throwable ignored) {
-            if (uri != null) {
-                try { getContentResolver().delete(uri, null, null); } catch (Throwable ignored2) {}
-            }
-            return null;
-        }
+        return saveToMediaStore(
+            this,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            Environment.DIRECTORY_MOVIES + "/Yearbook2027",
+            mp4,
+            fileName,
+            "video/mp4"
+        );
     }
 
     private static void drawCenterCrop(Canvas c, Bitmap src, RectF dst, Paint paint) {
@@ -1578,7 +1761,7 @@ public class MainActivity extends Activity {
         c.drawBitmap(src, srcRect, dst, paint);
     }
 
-    private static Bitmap scaleDown(Bitmap src, int maxW, int maxH) {
+    static Bitmap scaleDown(Bitmap src, int maxW, int maxH) {
         int w = src.getWidth();
         int h = src.getHeight();
         if (w <= maxW && h <= maxH) {

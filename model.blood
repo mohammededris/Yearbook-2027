@@ -16,6 +16,7 @@ pub const EV_EDIT_TIMELAPSE: i32 = 1012i32
 pub const EV_DELETE_TIMELAPSE: i32 = 1013i32
 pub const EV_TL_ONBOARD_STATE: i32 = 1014i32
 pub const EV_TIMELAPSES_LOADED: i32 = 1015i32
+pub const EV_IMPORT_SNAPSHOT: i32 = 1016i32
 
 @derive(Copy, Eq, Show)
 pub enum Tab {

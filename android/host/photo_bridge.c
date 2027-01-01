@@ -59,7 +59,7 @@ void yearbook_photo_bridge_init(JavaVM *vm) {
     g_open_goal_dialog_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openGoalDialog", "(ZLjava/lang/String;)V");
     g_open_edit_goal_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openEditGoalDialog", "(ZJLjava/lang/String;)V");
     g_confirm_delete_goal_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "confirmDeleteGoal", "(ZJLjava/lang/String;)V");
-    g_open_settings_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openSettingsDialog", "(Ljava/lang/String;II)V");
+    g_open_settings_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openSettingsDialog", "(Ljava/lang/String;IILjava/lang/String;)V");
     g_open_memory_dialog_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "openMemoryDialog", "(Ljava/lang/String;IIILjava/lang/String;)V");
     g_confirm_delete_memory_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "confirmDeleteMemory", "(IILjava/lang/String;)V");
     g_set_theme_mid = (*env)->GetStaticMethodID(env, g_activity_cls, "setThemeDark", "(Z)V");
@@ -191,11 +191,13 @@ void yearbook_confirm_delete_goal(uint32_t is_ick, uint64_t id, const uint8_t *t
 }
 
 __attribute__((visibility("default")))
-void yearbook_open_settings(const uint8_t *code, uint64_t len, uint32_t weekend, uint32_t week_start) {
+void yearbook_open_settings(const uint8_t *code, uint64_t len, uint32_t weekend, uint32_t week_start, const uint8_t *snapshot, uint64_t slen) {
     YB_BEGIN(g_open_settings_mid)
     jstring js = yearbook_new_jstring(env, code, len);
-    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_open_settings_mid, js, (jint)weekend, (jint)week_start);
+    jstring jsnap = yearbook_new_jstring(env, snapshot, slen);
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_open_settings_mid, js, (jint)weekend, (jint)week_start, jsnap);
     if (js) (*env)->DeleteLocalRef(env, js);
+    if (jsnap) (*env)->DeleteLocalRef(env, jsnap);
     YB_END();
 }
 

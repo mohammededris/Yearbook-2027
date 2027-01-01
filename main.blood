@@ -18,7 +18,7 @@ extern service PhotoBridge {
     fn open_goal_dialog(is_ick: u32, prefill: [u8]) = "yearbook_open_goal_dialog"
     fn open_edit_goal_dialog(is_ick: u32, id: u64, title: [u8]) = "yearbook_open_edit_goal_dialog"
     fn confirm_delete_goal(is_ick: u32, id: u64, title: [u8]) = "yearbook_confirm_delete_goal"
-    fn open_settings(code: [u8], weekend: u32, week_start: u32) = "yearbook_open_settings"
+    fn open_settings(code: [u8], weekend: u32, week_start: u32, snapshot: [u8]) = "yearbook_open_settings"
     fn open_memory_dialog(title: [u8], month: u32, day: u32, mood: u32, prefill: [u8]) = "yearbook_open_memory_dialog"
     fn confirm_delete_memory(month: u32, day: u32, label: [u8]) = "yearbook_confirm_delete_memory"
     fn set_theme(dark: u32) = "yearbook_set_theme"
@@ -1448,6 +1448,27 @@ pub fn android_event(
             slot.last_photo_key = 0u64
             slot.surface.inner.window.invalidate()
         }
+    } else if kind == ui.android.EV_EXTERNAL && a == EV_IMPORT_SNAPSHOT {
+        let payload = std.text.from_utf8_slice(text) catch { _ => "" }
+        if payload.starts_with("P27V5|") || payload.starts_with("P27V4|") || payload.starts_with("P27V3|") || payload.starts_with("P27V2|") {
+            let restored = YearbookState.decode_snapshot(text)
+            restored.today_year = slot.state.today_year
+            restored.today_month = slot.state.today_month
+            restored.today_day = slot.state.today_day
+            restored.inset_top = slot.state.inset_top
+            restored.inset_bottom = slot.state.inset_bottom
+            restored.inset_left = slot.state.inset_left
+            restored.inset_right = slot.state.inset_right
+            restored.dirty = true
+            restored.pending_request_tl_dates = true
+            slot.state = move restored
+            slot.last_photo_key = 0u64
+            slot.last_onboard_done = if slot.state.tl_onboard_done { 1u64 } else { 0u64 }
+            let dark_flag: u32 = if slot.state.dark { 1u32 } else { 0u32 }
+            slot.last_dark = dark_flag.to_u64()
+            PhotoBridge.set_theme(dark_flag)
+            slot.surface.inner.window.invalidate()
+        }
     } else if kind == ui.android.EV_EXTERNAL && a == EV_PHOTO_LOADED {
         handle_photo_payload(mut slot, handle, text)
     } else if kind == ui.android.EV_EXTERNAL && a == EV_ADD_GOAL {
@@ -1564,7 +1585,8 @@ pub fn android_event(
             let c_bytes = std.bytes.of_str(slot.state.country_code_str.clone())
             let wk = weekend_idx(slot.state.weekend_mode)
             let ws: u32 = if slot.state.week_start_mon { 1u32 } else { 0u32 }
-            PhotoBridge.open_settings(c_bytes.view_of(), wk, ws)
+            let snap = slot.state.encode_snapshot()
+            PhotoBridge.open_settings(c_bytes.view_of(), wk, ws, snap.view_of())
         }
         if slot.state.pending_pick {
             slot.state.pending_pick = false
