@@ -23,6 +23,8 @@ extern service PhotoBridge {
     fn confirm_delete_memory(month: u32, day: u32, label: [u8]) = "yearbook_confirm_delete_memory"
     fn set_theme(dark: u32) = "yearbook_set_theme"
     fn export_video(tl_id: u32, month_filter: u32, name: [u8]) = "yearbook_export_video"
+    fn save_snapshot(data: [u8]) = "yearbook_save_snapshot"
+    fn load_snapshot(mut out: [u8]) -> u64 = "yearbook_load_snapshot"
 }
 
 @derive(Copy, Eq)
@@ -1321,11 +1323,25 @@ pub fn jni_on_load(vm: u64, reserved: u64) -> i32 needs { Bridge } {
 }
 
 @export("blood_android_open")
-pub fn android_open(snapshot: [u8]) -> u64 {
+pub fn android_open(snapshot: [u8]) -> u64 needs { PhotoBridge } {
     let st = if snapshot.len() > 0u64 {
         YearbookState.decode_snapshot(snapshot)
     } else {
-        YearbookState.new()
+        provide { std.mem.Arena } {
+            let empty: [u8] = std.slice.new<u8>(0u64, 0u8)
+            let needed = PhotoBridge.load_snapshot(mut empty)
+            if needed > 0u64 && needed <= 1048576u64 {
+                let buf: [u8] = std.slice.new<u8>(needed, 0u8)
+                let got = PhotoBridge.load_snapshot(mut buf)
+                if got > 0u64 && got <= needed {
+                    YearbookState.decode_snapshot(buf[0u64..got])
+                } else {
+                    YearbookState.new()
+                }
+            } else {
+                YearbookState.new()
+            }
+        }
     }
     let theme: ui.tokens.Theme = if st.dark { .Dark } else { .Light }
     let slot = HostSlot {
@@ -1437,7 +1453,10 @@ pub fn android_event(
         }
     } else if kind == ui.android.EV_EXTERNAL && a == EV_TL_ONBOARD_STATE {
         if text.len() >= 1u64 && text[0u64] == 1u8 {
-            slot.state.tl_onboard_done = true
+            if !slot.state.tl_onboard_done {
+                slot.state.tl_onboard_done = true
+                slot.state.dirty = true
+            }
             slot.last_onboard_done = 1u64
             slot.surface.inner.window.invalidate()
         }
@@ -1445,6 +1464,7 @@ pub fn android_event(
         let payload = std.text.from_utf8_slice(text) catch { _ => "" }
         if !payload.is_empty() {
             slot.state.apply_timelapses_payload(payload)
+            slot.state.dirty = true
             slot.last_photo_key = 0u64
             slot.surface.inner.window.invalidate()
         }
@@ -1461,6 +1481,11 @@ pub fn android_event(
             restored.inset_right = slot.state.inset_right
             restored.dirty = true
             restored.pending_request_tl_dates = true
+            for p in slot.state.photos {
+                if !p.image_id.is_none() {
+                    let _ = ui.WindowHost.release_image(handle, p.image_id.raw.to_u64())
+                }
+            }
             slot.state = move restored
             slot.last_photo_key = 0u64
             slot.last_onboard_done = if slot.state.tl_onboard_done { 1u64 } else { 0u64 }
@@ -1708,6 +1733,10 @@ pub fn android_event(
 
     let dirty = slot.state.dirty
     slot.state.dirty = false
+    if dirty {
+        let snap = slot.state.encode_snapshot()
+        PhotoBridge.save_snapshot(snap.view_of())
+    }
     let req = slot.surface.requests(0u32, dirty)
     let _ = std.hot.try_box_put<HostSlot>(handle, move slot)
     req

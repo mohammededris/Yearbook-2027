@@ -108,10 +108,68 @@ public class MainActivity extends Activity {
     private static final int MAX_W = 240;
     private static final int MAX_H = 180;
     private static final int FULL_MAX = 1080;
+    private static final String SNAPSHOT_FILE = "state.p27v5";
+    private static final int MAX_SNAPSHOT_BYTES = 1024 * 1024;
+    private static final Object SNAPSHOT_LOCK = new Object();
 
     private static WeakReference<MainActivity> sInstance = new WeakReference<>(null);
+    private static volatile android.content.Context sAppContext = null;
     private static volatile boolean sDarkMode = false;
     private BloodView mView;
+
+    private static android.content.Context appContext() {
+        MainActivity act = sInstance.get();
+        return act != null ? act : sAppContext;
+    }
+
+    public static void saveSnapshot(byte[] data) {
+        if (data == null || data.length == 0 || data.length > MAX_SNAPSHOT_BYTES) return;
+        android.content.Context ctx = appContext();
+        if (ctx == null) return;
+        synchronized (SNAPSHOT_LOCK) {
+            File dst = new File(ctx.getFilesDir(), SNAPSHOT_FILE);
+            File tmp = new File(ctx.getFilesDir(), SNAPSHOT_FILE + ".tmp");
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
+                fos.write(data);
+                fos.flush();
+            } catch (Throwable ignored) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+                return;
+            }
+            if (!tmp.renameTo(dst)) {
+                try (FileOutputStream fos = new FileOutputStream(dst)) {
+                    fos.write(data);
+                    fos.flush();
+                } catch (Throwable ignored) {
+                }
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
+        }
+    }
+
+    public static byte[] loadSnapshot() {
+        android.content.Context ctx = appContext();
+        if (ctx == null) return null;
+        synchronized (SNAPSHOT_LOCK) {
+            File src = new File(ctx.getFilesDir(), SNAPSHOT_FILE);
+            if (!src.isFile()) return null;
+            long len = src.length();
+            if (len <= 0 || len > MAX_SNAPSHOT_BYTES) return null;
+            try (InputStream is = new java.io.FileInputStream(src);
+                 java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream((int) len)) {
+                BackupManager.copyStream(is, baos, MAX_SNAPSHOT_BYTES);
+                byte[] bytes = baos.toByteArray();
+                if (!BackupManager.isSnapshotHeader(new String(bytes, StandardCharsets.UTF_8))) {
+                    return null;
+                }
+                return bytes;
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+    }
 
     private static int dialogTheme() {
         return sDarkMode
@@ -145,6 +203,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        sAppContext = getApplicationContext();
         sInstance = new WeakReference<>(this);
         if (savedInstanceState != null) {
             mPendingTlId = savedInstanceState.getInt("pending_tl_id", 0);
@@ -156,32 +215,45 @@ public class MainActivity extends Activity {
             }
         }
 
-        Window win = getWindow();
-        win.setStatusBarColor(Color.parseColor("#F2F4F7"));
-        win.setNavigationBarColor(Color.parseColor("#F2F4F7"));
-        View decor = win.getDecorView();
-        decor.setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        boolean initialDark = false;
+        String initialCountry = null;
+        byte[] savedSnap = loadSnapshot();
+        final boolean hadSnapshot = savedSnap != null && savedSnap.length > 0;
+        if (hadSnapshot) {
+            BackupManager.SnapshotMeta meta = BackupManager.parseSnapshotHeader(
+                new String(savedSnap, StandardCharsets.UTF_8));
+            initialDark = meta.darkMode;
+            initialCountry = meta.countryCode;
+        }
+        sDarkMode = initialDark;
+        applySystemBars(initialDark);
 
         mView = new BloodView(this);
         mView.setId(0x20270001);
-        mView.setDarkStatusBarIcons(true);
+        mView.setDarkStatusBarIcons(!initialDark);
         setContentView(mView);
 
+        final String bootCountry = initialCountry;
         // Schedule initial sync once BloodView is attached/laid out.
         mView.post(() -> {
             postTodayDate();
-            boolean obDone = getSharedPreferences("yearbook2027", MODE_PRIVATE)
-                .getBoolean(KEY_TL_ONBOARD_DONE, false);
-            mView.postEvent(EV_TL_ONBOARD_STATE, new byte[] { (byte) (obDone ? 1 : 0) });
-            String savedTls = getSharedPreferences("yearbook2027", MODE_PRIVATE)
-                .getString(KEY_TIMELAPSES, "");
-            if (savedTls != null && !savedTls.isEmpty()) {
-                mView.postEvent(EV_TIMELAPSES_LOADED, savedTls.getBytes(StandardCharsets.UTF_8));
+            if (hadSnapshot) {
+                if (bootCountry != null && !bootCountry.isEmpty()) {
+                    fetchOrLoadHolidays(bootCountry);
+                }
             } else {
-                new Thread(() -> loadPhotoDates(0), "yearbook-photo-dates").start();
+                boolean obDone = getSharedPreferences("yearbook2027", MODE_PRIVATE)
+                    .getBoolean(KEY_TL_ONBOARD_DONE, false);
+                mView.postEvent(EV_TL_ONBOARD_STATE, new byte[] { (byte) (obDone ? 1 : 0) });
+                String savedTls = getSharedPreferences("yearbook2027", MODE_PRIVATE)
+                    .getString(KEY_TIMELAPSES, "");
+                if (savedTls != null && !savedTls.isEmpty()) {
+                    mView.postEvent(EV_TIMELAPSES_LOADED, savedTls.getBytes(StandardCharsets.UTF_8));
+                } else {
+                    new Thread(() -> loadPhotoDates(0), "yearbook-photo-dates").start();
+                }
+                new Thread(this::loadSavedSettings, "yearbook-settings").start();
             }
-            new Thread(this::loadSavedSettings, "yearbook-settings").start();
         });
 
         // Ensure daily selfie reminders are scheduled (default: 3 times a day).
@@ -239,22 +311,26 @@ public class MainActivity extends Activity {
         postTodayDate();
     }
 
+    private void applySystemBars(boolean dark) {
+        Window win = getWindow();
+        int bg = Color.parseColor(dark ? "#0D1117" : "#F2F4F7");
+        win.setStatusBarColor(bg);
+        win.setNavigationBarColor(bg);
+        View decor = win.getDecorView();
+        if (dark) {
+            decor.setSystemUiVisibility(0);
+        } else {
+            decor.setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
+    }
+
     public static void setThemeDark(boolean dark) {
         sDarkMode = dark;
         MainActivity act = sInstance.get();
         if (act == null) return;
         act.runOnUiThread(() -> {
-            Window win = act.getWindow();
-            int bg = Color.parseColor(dark ? "#0D1117" : "#F2F4F7");
-            win.setStatusBarColor(bg);
-            win.setNavigationBarColor(bg);
-            View decor = win.getDecorView();
-            if (dark) {
-                decor.setSystemUiVisibility(0);
-            } else {
-                decor.setSystemUiVisibility(
-                        View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-            }
+            act.applySystemBars(dark);
             if (act.mView != null) {
                 act.mView.setDarkStatusBarIcons(!dark);
             }
@@ -793,10 +869,16 @@ public class MainActivity extends Activity {
     }
 
     public static void deletePhoto(int tlId, int month, int day) {
-        MainActivity act = sInstance.get();
-        if (act == null) return;
-        File full = act.tlFullFile(tlId, month, day);
-        File thumb = act.tlThumbFile(tlId, month, day);
+        android.content.Context ctx = appContext();
+        if (ctx == null) return;
+        String name = String.format(Locale.US, "2027-%02d-%02d.jpg", month, day);
+        File filesDir = ctx.getFilesDir();
+        File full = tlId <= 0
+            ? new File(new File(filesDir, "selfies/full"), name)
+            : new File(new File(filesDir, "timelapses/" + tlId + "/full"), name);
+        File thumb = tlId <= 0
+            ? new File(new File(filesDir, "selfies/thumb"), name)
+            : new File(new File(filesDir, "timelapses/" + tlId + "/thumb"), name);
         if (full.exists()) { //noinspection ResultOfMethodCallIgnored
             full.delete();
         }
@@ -804,7 +886,7 @@ public class MainActivity extends Activity {
             thumb.delete();
         }
         if (tlId <= 0) {
-            File legacy = act.photoFile(month, day);
+            File legacy = new File(new File(filesDir, "photos"), name);
             if (legacy.exists()) { //noinspection ResultOfMethodCallIgnored
                 legacy.delete();
             }
@@ -812,18 +894,18 @@ public class MainActivity extends Activity {
     }
 
     public static void setTlOnboardDone(boolean done) {
-        MainActivity act = sInstance.get();
-        if (act == null) return;
-        act.getSharedPreferences("yearbook2027", MODE_PRIVATE)
+        android.content.Context ctx = appContext();
+        if (ctx == null) return;
+        ctx.getSharedPreferences("yearbook2027", MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_TL_ONBOARD_DONE, done)
             .apply();
     }
 
     public static void saveTimelapses(String data) {
-        MainActivity act = sInstance.get();
-        if (act == null) return;
-        act.getSharedPreferences("yearbook2027", MODE_PRIVATE)
+        android.content.Context ctx = appContext();
+        if (ctx == null) return;
+        ctx.getSharedPreferences("yearbook2027", MODE_PRIVATE)
             .edit()
             .putString(KEY_TIMELAPSES, data == null ? "" : data)
             .apply();
@@ -1134,17 +1216,31 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static boolean writeJpegAtomic(File dst, Bitmap bmp, int quality) {
+        File tmp = new File(dst.getParentFile(), dst.getName() + ".tmp");
+        try (FileOutputStream fos = new FileOutputStream(tmp)) {
+            if (!bmp.compress(Bitmap.CompressFormat.JPEG, quality, fos)) {
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+                return false;
+            }
+            fos.flush();
+        } catch (Throwable ignored) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            return false;
+        }
+        if (tmp.renameTo(dst)) return true;
+        //noinspection ResultOfMethodCallIgnored
+        tmp.delete();
+        return false;
+    }
+
     private void saveSelfieDual(Bitmap raw, int tlId, int month, int day) {
         Bitmap full = scaleDown(raw, FULL_MAX, FULL_MAX);
         Bitmap thumb = scaleDown(full, MAX_W, MAX_H);
-        boolean ok = false;
-        try (FileOutputStream fosFull = new FileOutputStream(tlFullFile(tlId, month, day));
-             FileOutputStream fosThumb = new FileOutputStream(tlThumbFile(tlId, month, day))) {
-            ok = full.compress(Bitmap.CompressFormat.JPEG, 86, fosFull)
-                && thumb.compress(Bitmap.CompressFormat.JPEG, 82, fosThumb);
-        } catch (Throwable e) {
-            ok = false;
-        }
+        boolean ok = writeJpegAtomic(tlFullFile(tlId, month, day), full, 86)
+            && writeJpegAtomic(tlThumbFile(tlId, month, day), thumb, 82);
         if (ok) {
             postBitmapToBlood(tlId, month, day, thumb);
         } else {
@@ -1235,6 +1331,7 @@ public class MainActivity extends Activity {
         if (mView == null) return;
         Set<Integer> keys = new HashSet<>();
         collectPhotoDates(tlThumbDir(tlId), keys);
+        collectPhotoDates(tlFullDir(tlId), keys);
         if (tlId <= 0) {
             collectPhotoDates(photoDir(), keys);
         }
@@ -1269,7 +1366,9 @@ public class MainActivity extends Activity {
         if (act == null || act.mView == null) return;
         new Thread(() -> {
             File thumb = act.tlThumbFile(tlId, month, day);
-            if (!act.loadThumbFile(tlId, thumb) && tlId <= 0) {
+            if (!act.loadThumbFile(tlId, thumb)
+                    && !act.loadThumbFile(tlId, act.tlFullFile(tlId, month, day))
+                    && tlId <= 0) {
                 act.loadThumbFile(tlId, act.photoFile(month, day));
             }
         }, "yearbook-photo-load").start();
@@ -1338,6 +1437,7 @@ public class MainActivity extends Activity {
             try {
                 BackupManager.ImportResult res = BackupManager.importBackup(this, uri);
                 BackupManager.SnapshotMeta meta = res.meta;
+                saveSnapshot(res.snapshot.getBytes(StandardCharsets.UTF_8));
                 getSharedPreferences("yearbook2027", MODE_PRIVATE).edit()
                     .putString("country", meta.countryCode)
                     .putInt("weekend", meta.weekendIndex())

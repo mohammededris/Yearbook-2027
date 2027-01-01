@@ -639,8 +639,8 @@ final class BackupManager {
         }
     }
 
-    private static boolean isSnapshotHeader(String s) {
-        return s.startsWith("P27V5|") || s.startsWith("P27V4|") || s.startsWith("P27V3|") || s.startsWith("P27V2|");
+    static boolean isSnapshotHeader(String s) {
+        return s != null && (s.startsWith("P27V5|") || s.startsWith("P27V4|") || s.startsWith("P27V3|") || s.startsWith("P27V2|"));
     }
 
     private static boolean isSafeZipPath(String name) {
@@ -704,7 +704,7 @@ final class BackupManager {
 
     private static String sanitizePipeField(String s) {
         if (s == null) return "";
-        return s.replace("\n", " ").replace("|", "/");
+        return s.replace("\r", "").replace("\n", " ").replace("|", "/");
     }
 
     private static int parseIntSafe(String s, int fallback) {

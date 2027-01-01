@@ -37,6 +37,8 @@ Package {
             "yearbook_confirm_delete_memory",
             "yearbook_set_theme",
             "yearbook_export_video",
+            "yearbook_save_snapshot",
+            "yearbook_load_snapshot",
         ]
         common: Link {
             c_sources: [
